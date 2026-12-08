@@ -1,6 +1,7 @@
 import attendanceRouter from "./attendance/attendance.routes";
 import shiftsRouter from "./shifts/shifts.routes";
 import leaveRouter from "./leave/leave.routes";
+import payrollRouter from "./payroll/payroll.routes";
 import dotenv from "dotenv";
 dotenv.config({ path: "../../.env" });
 
@@ -63,6 +64,7 @@ app.use("/documents", documentsRouter);
 app.use("/attendance", attendanceRouter);
 app.use("/shifts", shiftsRouter);
 app.use("/leave", leaveRouter);
+app.use("/payroll", payrollRouter);
 app.use("/", organizationRouter);
 
 app.use(authErrorHandler);
