@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
+import PDFDocument from "pdfkit";
 import {
   Prisma,
   SalaryAssignmentStatus,
@@ -1661,6 +1662,468 @@ router.get(
     });
 
     res.json({ success: true, data });
+  })
+);
+
+
+// BATCH 16: SECURE PAYSLIP GENERATION
+
+type PayslipRecord = {
+  id: string;
+  currency: string;
+  basicSalary: { toString(): string };
+  grossEarnings: { toString(): string };
+  totalDeductions: { toString(): string };
+  netPay: { toString(): string };
+  snapshot: Prisma.JsonValue;
+  createdAt: Date;
+  employee: {
+    employeeNumber: string;
+    firstName: string;
+    middleName: string | null;
+    lastName: string;
+  };
+  payrollRun: {
+    periodStart: Date;
+    periodEnd: Date;
+    processedAt: Date | null;
+    status: string;
+  };
+  organization: {
+    name: string;
+    legalName: string | null;
+  };
+};
+
+function jsonObject(value: unknown): Record<string, unknown> | null {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  ) {
+    return value as Record<string, unknown>;
+  }
+
+  return null;
+}
+
+function safeText(value: unknown, fallback = ""): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return fallback;
+}
+
+function moneyText(value: unknown, currency: string): string {
+  const raw =
+    typeof value === "string" || typeof value === "number"
+      ? String(value)
+      : "0";
+
+  const numeric = Number(raw);
+
+  if (!Number.isFinite(numeric)) {
+    return `${currency} 0.00`;
+  }
+
+  return `${currency} ${new Intl.NumberFormat("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(numeric)}`;
+}
+
+function dateText(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}
+
+function buildPayslipPdf(record: PayslipRecord): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: "A4",
+      margins: {
+        top: 48,
+        bottom: 48,
+        left: 48,
+        right: 48,
+      },
+      info: {
+        Title: `Payslip - ${record.employee.employeeNumber}`,
+        Author: record.organization.legalName ?? record.organization.name,
+        Subject: "Employee payroll statement",
+      },
+    });
+
+    const chunks: Buffer[] = [];
+
+    doc.on("data", (chunk: Buffer | Uint8Array) => {
+      chunks.push(Buffer.from(chunk));
+    });
+
+    doc.on("error", reject);
+
+    doc.on("end", () => {
+      resolve(Buffer.concat(chunks));
+    });
+
+    try {
+      const currency = record.currency;
+      const employeeName = [
+        record.employee.firstName,
+        record.employee.middleName,
+        record.employee.lastName,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const organizationName =
+        record.organization.legalName?.trim() ||
+        record.organization.name;
+
+      const snapshot = jsonObject(record.snapshot);
+      const calculation = jsonObject(snapshot?.calculation);
+
+      const earnings = Array.isArray(calculation?.earnings)
+        ? calculation.earnings
+        : [];
+
+      const deductions = Array.isArray(calculation?.deductions)
+        ? calculation.deductions
+        : [];
+
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(19)
+        .text(organizationName, { align: "center" });
+
+      doc
+        .moveDown(0.4)
+        .font("Helvetica")
+        .fontSize(10)
+        .text("EMPLOYEE PAYSLIP", { align: "center" });
+
+      doc.moveDown(1);
+
+      const left = 48;
+      const right = 547;
+
+      doc
+        .moveTo(left, doc.y)
+        .lineTo(right, doc.y)
+        .stroke();
+
+      doc.moveDown(1);
+
+      doc.font("Helvetica-Bold").fontSize(11).text("EMPLOYEE DETAILS");
+      doc.moveDown(0.5);
+
+      doc.font("Helvetica").fontSize(10);
+
+      doc.text(`Employee Name: ${employeeName}`);
+      doc.text(`Employee Number: ${record.employee.employeeNumber}`);
+      doc.text(`Employee ID: ${record.employee.employeeNumber}`);
+
+      doc.moveDown(0.5);
+
+      doc.text(
+        `Pay Period: ${dateText(record.payrollRun.periodStart)} to ${dateText(record.payrollRun.periodEnd)}`
+      );
+
+      doc.text(`Currency: ${currency}`);
+
+      doc.moveDown(1);
+
+      doc
+        .moveTo(left, doc.y)
+        .lineTo(right, doc.y)
+        .stroke();
+
+      doc.moveDown(0.8);
+
+      doc.font("Helvetica-Bold").fontSize(12).text("EARNINGS");
+      doc.moveDown(0.4);
+
+      doc.font("Helvetica-Bold").fontSize(9);
+      doc.text("Component", left, doc.y, { continued: true });
+      doc.text("Amount", { align: "right" });
+
+      doc.moveDown(0.3);
+      doc.font("Helvetica").fontSize(10);
+
+      for (const item of earnings) {
+        const line = jsonObject(item);
+        if (!line) continue;
+
+        const name =
+          safeText(line.name) ||
+          safeText(line.code) ||
+          "Earning";
+
+        const amount = moneyText(line.amount, currency);
+
+        doc.text(name, left, doc.y, { continued: true });
+        doc.text(amount, { align: "right" });
+      }
+
+      doc.moveDown(0.5);
+      doc
+        .font("Helvetica-Bold")
+        .text("Basic Salary", left, doc.y, { continued: true });
+
+      doc.text(moneyText(record.basicSalary.toString(), currency), {
+        align: "right",
+      });
+
+      doc.moveDown(0.8);
+
+      doc
+        .moveTo(left, doc.y)
+        .lineTo(right, doc.y)
+        .stroke();
+
+      doc.moveDown(0.8);
+
+      doc.font("Helvetica-Bold").fontSize(12).text("DEDUCTIONS");
+      doc.moveDown(0.4);
+
+      doc.font("Helvetica-Bold").fontSize(9);
+      doc.text("Component", left, doc.y, { continued: true });
+      doc.text("Amount", { align: "right" });
+
+      doc.moveDown(0.3);
+      doc.font("Helvetica").fontSize(10);
+
+      for (const item of deductions) {
+        const line = jsonObject(item);
+        if (!line) continue;
+
+        const name =
+          safeText(line.name) ||
+          safeText(line.code) ||
+          "Deduction";
+
+        const amount = moneyText(line.amount, currency);
+
+        doc.text(name, left, doc.y, { continued: true });
+        doc.text(amount, { align: "right" });
+      }
+
+      doc.moveDown(0.8);
+
+      doc
+        .moveTo(left, doc.y)
+        .lineTo(right, doc.y)
+        .stroke();
+
+      doc.moveDown(1);
+
+      doc.font("Helvetica-Bold").fontSize(11);
+
+      doc.text("Gross Earnings", left, doc.y, { continued: true });
+      doc.text(
+        moneyText(record.grossEarnings.toString(), currency),
+        { align: "right" }
+      );
+
+      doc.moveDown(0.5);
+
+      doc.text("Total Deductions", left, doc.y, { continued: true });
+      doc.text(
+        moneyText(record.totalDeductions.toString(), currency),
+        { align: "right" }
+      );
+
+      doc.moveDown(0.8);
+
+      doc
+        .moveTo(left, doc.y)
+        .lineTo(right, doc.y)
+        .lineWidth(1.5)
+        .stroke();
+
+      doc.moveDown(0.8);
+
+      doc.fontSize(15);
+      doc.text("NET PAY", left, doc.y, { continued: true });
+      doc.text(
+        moneyText(record.netPay.toString(), currency),
+        { align: "right" }
+      );
+
+      doc.moveDown(2);
+
+      doc
+        .font("Helvetica")
+        .fontSize(8)
+        .fillColor("#555555")
+        .text(
+          `Generated on: ${new Date().toISOString().slice(0, 10)}`
+        );
+
+      doc.moveDown(0.5);
+
+      doc.text(
+        "This is a system-generated payslip based on the recorded payroll calculation."
+      );
+
+      doc.text(
+        "Please contact your HR or payroll administrator for any discrepancy."
+      );
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function deliverPayslip(
+  record: PayslipRecord,
+  res: Response
+): Promise<void> {
+  const pdf = await buildPayslipPdf(record);
+
+  const filename =
+    `payslip-${record.employee.employeeNumber}-` +
+    `${dateText(record.payrollRun.periodStart)}.pdf`;
+
+  res.set({
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Content-Length": String(pdf.length),
+    "Cache-Control": "private, no-store, max-age=0",
+    "Pragma": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+  });
+
+  res.status(200).send(pdf);
+}
+
+// EMPLOYEE SELF-SERVICE PAYSLIP DOWNLOAD
+router.get(
+  "/records/me/:recordId/payslip.pdf",
+  requirePermission("payroll:read:self"),
+  asyncHandler(async (req, res) => {
+    const parsed = z.string().uuid().safeParse(req.params.recordId);
+
+    if (!parsed.success) {
+      error(res, 400, "Invalid payroll record ID.");
+      return;
+    }
+
+    const organizationId = req.auth!.organizationId;
+
+    const user = await prisma.user.findFirst({
+      where: {
+        id: req.auth!.userId,
+        organizationId,
+      },
+      select: {
+        employeeId: true,
+      },
+    });
+
+    if (!user?.employeeId) {
+      error(res, 404, "Your account is not linked to an employee record.");
+      return;
+    }
+
+    const record = await prisma.payrollRecord.findFirst({
+      where: {
+        id: parsed.data,
+        organizationId,
+        employeeId: user.employeeId,
+        payrollRun: {
+          status: "COMPLETED",
+        },
+      },
+      include: {
+        employee: {
+          select: {
+            employeeNumber: true,
+            firstName: true,
+            middleName: true,
+            lastName: true,
+          },
+        },
+        payrollRun: {
+          select: {
+            periodStart: true,
+            periodEnd: true,
+            processedAt: true,
+            status: true,
+          },
+        },
+        organization: {
+          select: {
+            name: true,
+            legalName: true,
+          },
+        },
+      },
+    });
+
+    if (!record) {
+      error(res, 404, "Payslip not found.");
+      return;
+    }
+
+    await deliverPayslip(record, res);
+  })
+);
+
+// AUTHORIZED ORGANIZATION PAYSLIP DOWNLOAD
+router.get(
+  "/records/:recordId/payslip.pdf",
+  requirePermission("payroll:read:organization"),
+  asyncHandler(async (req, res) => {
+    const parsed = z.string().uuid().safeParse(req.params.recordId);
+
+    if (!parsed.success) {
+      error(res, 400, "Invalid payroll record ID.");
+      return;
+    }
+
+    const record = await prisma.payrollRecord.findFirst({
+      where: {
+        id: parsed.data,
+        organizationId: req.auth!.organizationId,
+        payrollRun: {
+          status: "COMPLETED",
+        },
+      },
+      include: {
+        employee: {
+          select: {
+            employeeNumber: true,
+            firstName: true,
+            middleName: true,
+            lastName: true,
+          },
+        },
+        payrollRun: {
+          select: {
+            periodStart: true,
+            periodEnd: true,
+            processedAt: true,
+            status: true,
+          },
+        },
+        organization: {
+          select: {
+            name: true,
+            legalName: true,
+          },
+        },
+      },
+    });
+
+    if (!record) {
+      error(res, 404, "Payslip not found.");
+      return;
+    }
+
+    await deliverPayslip(record, res);
   })
 );
 

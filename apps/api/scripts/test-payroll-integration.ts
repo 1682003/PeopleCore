@@ -32,6 +32,21 @@ async function api(
   return { status: response.status, result };
 }
 
+async function rawApi(path: string, token?: string) {
+  const response = await fetch(`${BASE}${path}`, {
+    method: "GET",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+
+  return {
+    status: response.status,
+    headers: response.headers,
+    bytes: Buffer.from(await response.arrayBuffer()),
+  };
+}
+
 function dateString(date: Date) {
   return date.toISOString().slice(0, 10);
 }
@@ -641,6 +656,121 @@ async function main() {
         "Employee could not see their own completed payroll record."
       );
 
+      console.log("8D. Testing secure PDF payslip generation and access...");
+
+      const recordId = persistedRecord!.id;
+
+      // Employee downloads their own payslip.
+      const employeePdf = await rawApi(
+        `/payroll/records/me/${recordId}/payslip.pdf`,
+        employeeToken
+      );
+
+      assert(employeePdf.status === 200, "Employee payslip download failed.");
+      assert(
+        employeePdf.headers.get("content-type")?.includes("application/pdf"),
+        "Employee payslip has incorrect content type."
+      );
+      assert(
+        employeePdf.headers.get("content-disposition")?.includes("attachment"),
+        "Employee payslip is not delivered as an attachment."
+      );
+      assert(
+        employeePdf.headers.get("content-disposition")?.includes(".pdf"),
+        "Employee payslip filename is missing."
+      );
+      assert(
+        employeePdf.headers.get("cache-control")?.includes("no-store"),
+        "Employee payslip is missing no-store cache protection."
+      );
+      assert(
+        employeePdf.headers.get("cache-control")?.includes("private"),
+        "Employee payslip is not marked private."
+      );
+      assert(
+        employeePdf.headers.get("x-content-type-options") === "nosniff",
+        "Employee payslip is missing nosniff protection."
+      );
+      assert(
+        employeePdf.bytes.subarray(0, 5).toString("ascii") === "%PDF-",
+        "Downloaded employee payslip is not a valid PDF."
+      );
+      assert(employeePdf.bytes.length > 500, "Generated PDF is unexpectedly small.");
+
+      const contentLength = employeePdf.headers.get("content-length");
+      assert(
+        contentLength !== null &&
+          Number(contentLength) === employeePdf.bytes.length,
+        "PDF content length does not match the downloaded bytes."
+      );
+
+      console.log("PASS: Employee PDF download, PDF signature and security headers.");
+
+      // Organization-authorized administrator downloads the same payslip.
+      const adminPdf = await rawApi(
+        `/payroll/records/${recordId}/payslip.pdf`,
+        adminToken
+      );
+
+      assert(adminPdf.status === 200, "Administrator payslip download failed.");
+      assert(
+        adminPdf.bytes.subarray(0, 5).toString("ascii") === "%PDF-",
+        "Administrator download is not a valid PDF."
+      );
+
+      console.log("PASS: Authorized organization payslip download.");
+
+      // Employee must not access organization-level endpoint.
+      const employeeOrganizationPdf = await rawApi(
+        `/payroll/records/${recordId}/payslip.pdf`,
+        employeeToken
+      );
+
+      assert(
+        employeeOrganizationPdf.status === 403,
+        "Employee accessed organization-level payslip endpoint."
+      );
+
+      // Unauthenticated access must be denied.
+      const unauthenticatedPdf = await rawApi(
+        `/payroll/records/me/${recordId}/payslip.pdf`
+      );
+
+      assert(
+        unauthenticatedPdf.status === 401,
+        "Unauthenticated user accessed employee payslip."
+      );
+
+      // Invalid identifiers must be rejected.
+      const invalidSelfPdf = await rawApi(
+        "/payroll/records/me/not-a-uuid/payslip.pdf",
+        employeeToken
+      );
+
+      assert(invalidSelfPdf.status === 400, "Invalid employee PDF ID was not rejected.");
+
+      const invalidOrganizationPdf = await rawApi(
+        "/payroll/records/not-a-uuid/payslip.pdf",
+        adminToken
+      );
+
+      assert(
+        invalidOrganizationPdf.status === 400,
+        "Invalid organization PDF ID was not rejected."
+      );
+
+      // A random record ID must not disclose another employee's payslip.
+      const missingSelfPdf = await rawApi(
+        `/payroll/records/me/${crypto.randomUUID()}/payslip.pdf`,
+        employeeToken
+      );
+
+      assert(missingSelfPdf.status === 404, "Missing employee payslip was not rejected.");
+
+      console.log(
+        "PASS: Employee authorization, organization RBAC, unauthenticated denial, invalid IDs and missing-record protection."
+      );
+
       const employeeRunList = await api(
         "/payroll/runs",
         "GET",
@@ -918,7 +1048,7 @@ async function main() {
     console.log("PASS: Invalid and missing resource handling.");
 
     completed = true;
-    console.log("\nALL BATCH 13 AND 15 PAYROLL INTEGRATION CHECKS PASSED.");
+    console.log("\nALL BATCH 13, 15 AND 16 PAYROLL INTEGRATION CHECKS PASSED.");
   } finally {
     console.log("\nCleaning up Batch 13 and 15 QA data...");
 
