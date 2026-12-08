@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
+import { auditRequest } from "../audit/audit.service";
 import { requirePermission } from "../authorization/authorization.middleware";
 
 const router = Router();
@@ -98,6 +99,7 @@ function handleConflict(error: unknown, res: Response) {
 }
 
 router.use(requireAuth);
+router.use(auditRequest);
 
 // ================= DEPARTMENTS =================
 

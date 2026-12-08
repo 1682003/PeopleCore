@@ -1,4 +1,4 @@
-﻿import { Router, Request, Response, NextFunction } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import {
   OnboardingStatus,
@@ -8,6 +8,7 @@ import {
 
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
+import { auditRequest } from "../audit/audit.service";
 import { requirePermission } from "../authorization/authorization.middleware";
 
 const router = Router();
@@ -51,6 +52,7 @@ const updateTaskSchema = z.object({
 }).refine((data) => Object.keys(data).length > 0);
 
 router.use(requireAuth);
+router.use(auditRequest);
 router.use(requirePermission("onboarding:manage"));
 
 router.post(

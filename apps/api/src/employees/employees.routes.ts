@@ -9,6 +9,7 @@ import {
 
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
+import { auditRequest } from "../audit/audit.service";
 import {
   requirePermission,
   requireEmployeeAccess,
@@ -215,6 +216,7 @@ function employeeSelection() {
 }
 
 router.use(requireAuth);
+router.use(auditRequest);
 
 // GET /employees
 router.get(

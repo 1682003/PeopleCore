@@ -100,6 +100,7 @@ enum EmployeeDocumentCategory {
 model Organization {
   payrollRuns    PayrollRun[]
   payrollRecords PayrollRecord[]
+  auditLogs      AuditLog[]
   id             String          @id @default(uuid()) @db.Uuid
   name           String
   slug           String          @unique
@@ -851,4 +852,33 @@ model PayrollRecord {
   @@index([organizationId, employeeId, createdAt])
   @@index([organizationId, payrollRunId])
   @@map("payroll_records")
+}
+
+model AuditLog {
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @db.Uuid
+  actorId        String? @db.Uuid
+
+  action     String  @db.VarChar(160)
+  resource   String  @db.VarChar(100)
+  resourceId String? @db.VarChar(100)
+
+  method     String @db.VarChar(10)
+  path       String @db.VarChar(500)
+  statusCode Int
+
+  ipAddress String? @db.VarChar(64)
+  userAgent String? @db.VarChar(500)
+  requestId String? @db.VarChar(100)
+
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, actorId, createdAt])
+  @@index([organizationId, action, createdAt])
+  @@index([organizationId, resource, createdAt])
+  @@index([organizationId, statusCode, createdAt])
 }

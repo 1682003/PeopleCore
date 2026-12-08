@@ -14,6 +14,7 @@ import employeesRouter from "./employees/employees.routes";
 import organizationRouter from "./organization/organization.routes";
 import onboardingRouter from "./onboarding/onboarding.routes";
 import documentsRouter from "./documents/documents.routes";
+import auditRouter from "./audit/audit.routes";
 
 const app = express();
 
@@ -61,6 +62,7 @@ app.use("/auth", authRouter);
 app.use("/employees", employeesRouter);
 app.use("/onboarding", onboardingRouter);
 app.use("/documents", documentsRouter);
+app.use("/audit", auditRouter);
 app.use("/attendance", attendanceRouter);
 app.use("/shifts", shiftsRouter);
 app.use("/leave", leaveRouter);

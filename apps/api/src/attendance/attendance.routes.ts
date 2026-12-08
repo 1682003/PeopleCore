@@ -4,6 +4,7 @@ import { AttendanceStatus, EmploymentStatus } from "@prisma/client";
 
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
+import { auditRequest } from "../audit/audit.service";
 import { requirePermission } from "../authorization/authorization.middleware";
 
 const router = Router();
@@ -49,6 +50,7 @@ const statusSchema = z.object({
 });
 
 router.use(requireAuth);
+router.use(auditRequest);
 
 // Resolve the employee attached to the authenticated account.
 async function getCurrentEmployee(

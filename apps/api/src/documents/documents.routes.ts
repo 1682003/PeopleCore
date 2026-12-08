@@ -1,4 +1,4 @@
-﻿import { Router, Request, Response, NextFunction } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import multer from "multer";
 import { z } from "zod";
 import {
@@ -11,6 +11,7 @@ import path from "path";
 
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
+import { auditRequest } from "../audit/audit.service";
 import { requirePermission } from "../authorization/authorization.middleware";
 
 const router = Router();
@@ -109,6 +110,7 @@ const uploadSchema = z.object({
 });
 
 router.use(requireAuth);
+router.use(auditRequest);
 router.use(requirePermission("documents:manage"));
 
 router.get(

@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
+import { auditRequest } from "../audit/audit.service";
 import {
   requirePermission,
   requireEmployeeAccess,
@@ -179,6 +180,7 @@ const rejectionSchema = z.object({
 });
 
 router.use(requireAuth);
+router.use(auditRequest);
 
 // -----------------------------------------------------------------------------
 // LEAVE TYPES

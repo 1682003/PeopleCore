@@ -8,6 +8,7 @@ import {
 
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
+import { auditRequest } from "../audit/audit.service";
 import { requirePermission } from "../authorization/authorization.middleware";
 import { calculateShiftWindow, isValidTimeZone } from "./shift-time";
 
@@ -63,6 +64,7 @@ const assignmentSchema = z.object({
 });
 
 router.use(requireAuth);
+router.use(auditRequest);
 
 // POST /shifts/templates
 router.post(
