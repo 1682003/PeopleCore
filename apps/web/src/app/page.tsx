@@ -1,5 +1,7 @@
 "use client";
 
+import HrModules from "./components/hr-modules";
+
 import { useCallback, useEffect, useState } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4202";
@@ -421,25 +423,7 @@ export default function Home() {
               </div>
             </>
           ) : (
-            <section className="panel" style={{ marginTop: 28 }}>
-              <h2>{section} management</h2>
-              <p className="muted">
-                This module&apos;s backend service is part of PeopleCore. Its frontend
-                screens and API workflows are not yet connected in this build.
-              </p>
-              <div className="data-row">
-                <span>Authentication</span><span className="badge">Connected</span>
-              </div>
-              <div className="data-row">
-                <span>Organization security</span><span className="badge">Backend enabled</span>
-              </div>
-              <div className="data-row">
-                <span>Live module interface</span><span className="badge warning">Integration pending</span>
-              </div>
-              <p className="muted">
-                No sample records are being displayed as if they were real data.
-              </p>
-            </section>
+            <HrModules section={section as "Employees" | "Attendance" | "Leave" | "Payroll"} token={token} />
           )}
 
           <p className="muted" style={{ marginTop: 25 }}>
