@@ -1,0 +1,51 @@
+﻿services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: peoplecore-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: peoplecore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: peoplecore
+    ports:
+      - "25532:5432"
+    volumes:
+      - peoplecore_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U peoplecore -d peoplecore"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: peoplecore-redis
+    restart: unless-stopped
+    ports:
+      - "26479:6379"
+    volumes:
+      - peoplecore_redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  payroll:
+    build:
+      context: ./services/payroll
+    container_name: peoplecore-payroll
+    restart: unless-stopped
+    ports:
+      - "28001:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  peoplecore_postgres_data:
+  peoplecore_redis_data:
+
+
