@@ -1,4 +1,4 @@
-﻿services:
+services:
 
   postgres:
     image: postgres:16-alpine
@@ -39,7 +39,7 @@
     container_name: peoplecore-payroll
     restart: unless-stopped
     ports:
-      - "28001:8000"
+      - "127.0.0.1:28001:8000"
     depends_on:
       postgres:
         condition: service_healthy

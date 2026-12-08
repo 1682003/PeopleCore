@@ -765,4 +765,295 @@ router.patch(
   })
 );
 
+
+// -----------------------------------------------------------------------------
+// BATCH13_PAYROLL_CALCULATION_INTEGRATION
+// PYTHON PAYROLL ENGINE INTEGRATION
+// -----------------------------------------------------------------------------
+
+const calculationDateSchema = z.object({
+  asOf: z.string().optional(),
+}).strict();
+
+function isCalculationRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value);
+}
+
+async function calculateEmployeePayroll(
+  employeeId: string,
+  organizationId: string,
+  asOf: Date,
+  res: Response
+): Promise<void> {
+
+  const assignment = await prisma.salaryAssignment.findFirst({
+    where: {
+      organizationId,
+      employeeId,
+      status: SalaryAssignmentStatus.ACTIVE,
+      effectiveFrom: { lte: asOf },
+      OR: [
+        { effectiveTo: null },
+        { effectiveTo: { gte: asOf } },
+      ],
+    },
+    include: {
+      structure: {
+        include: {
+          components: {
+            include: {
+              component: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: {
+      effectiveFrom: "desc",
+    },
+  });
+
+  if (!assignment) {
+    error(res, 404, "No active salary assignment exists for this employee on the selected date.");
+    return;
+  }
+
+  if (!assignment.structure.isActive) {
+    error(res, 409, "The assigned salary structure is inactive.");
+    return;
+  }
+
+  const items = assignment.structure.components;
+
+  if (!items.length) {
+    error(res, 409, "The assigned salary structure has no salary components.");
+    return;
+  }
+
+  const components = [];
+
+  for (const item of items) {
+    const component = item.component;
+
+    if (!component.isActive) {
+      error(res, 409, "The salary structure contains an inactive component.");
+      return;
+    }
+
+    if (
+      component.calculationType === SalaryCalculationType.FIXED &&
+      item.fixedAmount === null
+    ) {
+      error(res, 409, "A fixed salary component has no configured amount.");
+      return;
+    }
+
+    if (
+      component.calculationType === SalaryCalculationType.PERCENTAGE &&
+      (
+        item.percentage === null ||
+        !component.percentageBase
+      )
+    ) {
+      error(res, 409, "A percentage salary component has incomplete configuration.");
+      return;
+    }
+
+    components.push({
+      code: component.code,
+      name: component.name,
+      category: component.category,
+      calculationType: component.calculationType,
+      percentageBase: component.percentageBase,
+      ...(item.fixedAmount !== null
+        ? { fixedAmount: item.fixedAmount.toString() }
+        : {}),
+      ...(item.percentage !== null
+        ? { percentage: item.percentage.toString() }
+        : {}),
+    });
+  }
+
+  const configuration = await prisma.payrollConfiguration.findUnique({
+    where: { organizationId },
+    select: { currency: true },
+  });
+
+  const serviceUrl = (
+    process.env.PAYROLL_SERVICE_URL ||
+    "http://localhost:28001"
+  ).replace(/\/+$/, "");
+
+  let serviceResponse: globalThis.Response;
+
+  try {
+    serviceResponse = await fetch(`${serviceUrl}/calculate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        employeeId,
+        currency: assignment.structure.currency ||
+          configuration?.currency ||
+          "INR",
+        components,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    error(res, 503, "Payroll calculation service is unavailable or timed out.");
+    return;
+  }
+
+  if (!serviceResponse.ok) {
+    error(res, 502, "Payroll calculation service rejected the calculation request.");
+    return;
+  }
+
+  let serviceResult: {
+    success?: boolean;
+    data?: unknown;
+  };
+
+  try {
+    serviceResult = await serviceResponse.json() as {
+      success?: boolean;
+      data?: unknown;
+    };
+  } catch {
+    error(res, 502, "Payroll calculation service returned an invalid response.");
+    return;
+  }
+
+  const calculation = serviceResult.data;
+
+  if (
+    serviceResult.success !== true ||
+    !isCalculationRecord(calculation) ||
+    !isCalculationRecord(calculation.summary) ||
+    !Array.isArray(calculation.earnings) ||
+    !Array.isArray(calculation.deductions) ||
+    ["basicSalary", "grossEarnings", "totalDeductions", "netPay"]
+      .some(key => typeof (calculation.summary as Record<string, unknown>)[key] !== "string")
+  ) {
+    error(res, 502, "Payroll calculation service returned an invalid response.");
+    return;
+  }
+
+  res.json({
+    success: true,
+    data: {
+      employeeId,
+      assignmentId: assignment.id,
+      salaryStructure: {
+        id: assignment.structure.id,
+        name: assignment.structure.name,
+        code: assignment.structure.code,
+        version: assignment.structure.version,
+        currency: assignment.structure.currency,
+      },
+      effectiveDate: asOf.toISOString().slice(0, 10),
+      calculation,
+    },
+  });
+}
+
+router.post(
+  "/calculate/me",
+  requirePermission("payroll:read:self"),
+  asyncHandler(async (req, res) => {
+    const parsed = calculationDateSchema.safeParse(req.body ?? {});
+
+    if (!parsed.success) {
+      error(res, 400, "Invalid calculation date.");
+      return;
+    }
+
+    const asOfValue = parsed.data.asOf ??
+      new Date().toISOString().slice(0, 10);
+
+    const asOf = parseDate(asOfValue);
+
+    if (!asOf) {
+      error(res, 400, "Invalid calculation date. Use YYYY-MM-DD.");
+      return;
+    }
+
+    const user = await prisma.user.findFirst({
+      where: {
+        id: req.auth!.userId,
+        organizationId: req.auth!.organizationId,
+      },
+      select: {
+        employeeId: true,
+      },
+    });
+
+    if (!user?.employeeId) {
+      error(res, 404, "Your account is not linked to an employee record.");
+      return;
+    }
+
+    await calculateEmployeePayroll(
+      user.employeeId,
+      req.auth!.organizationId,
+      asOf,
+      res
+    );
+  })
+);
+
+router.post(
+  "/calculate/:employeeId",
+  requirePermission("payroll:process"),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.employeeId).success) {
+      error(res, 400, "Invalid employee ID.");
+      return;
+    }
+
+    const parsed = calculationDateSchema.safeParse(req.body ?? {});
+
+    if (!parsed.success) {
+      error(res, 400, "Invalid calculation date.");
+      return;
+    }
+
+    const asOfValue = parsed.data.asOf ??
+      new Date().toISOString().slice(0, 10);
+
+    const asOf = parseDate(asOfValue);
+
+    if (!asOf) {
+      error(res, 400, "Invalid calculation date. Use YYYY-MM-DD.");
+      return;
+    }
+
+    const employee = await prisma.employee.findFirst({
+      where: {
+        id: req.params.employeeId,
+        organizationId: req.auth!.organizationId,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!employee) {
+      error(res, 404, "Employee not found in your organization.");
+      return;
+    }
+
+    await calculateEmployeePayroll(
+      employee.id,
+      req.auth!.organizationId,
+      asOf,
+      res
+    );
+  })
+);
+
 export default router;

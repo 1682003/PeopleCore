@@ -422,7 +422,12 @@ async function main() {
 
     let assignmentEmployeeId: string | undefined;
 
-    for (const candidate of candidates) {
+    const qaEmployeeId = employee!.employeeId!;
+    const orderedCandidates = [...candidates].sort(
+      (a, b) => Number(b.id === qaEmployeeId) - Number(a.id === qaEmployeeId)
+    );
+
+    for (const candidate of orderedCandidates) {
       const overlap = await prisma.salaryAssignment.findFirst({
         where: {
           organizationId: organization!.id,
@@ -460,6 +465,124 @@ async function main() {
       const assignmentId = assignment.result.data?.id;
       assert(typeof assignmentId === "string", "Assignment ID missing.");
       assignmentIds.push(assignmentId);
+
+      console.log("8A. Testing authenticated payroll calculations...");
+
+      const adminCalculation = await api(
+        `/payroll/calculate/${assignmentEmployeeId}`,
+        "POST",
+        adminToken,
+        { asOf: startDate }
+      );
+
+      assert(
+        adminCalculation.status === 200,
+        `Administrator payroll calculation failed: ${adminCalculation.result.message}`
+      );
+
+      const calculationData = adminCalculation.result.data?.calculation;
+      const summary = calculationData?.summary;
+
+      assert(
+        typeof summary?.basicSalary === "string" &&
+        typeof summary?.grossEarnings === "string" &&
+        typeof summary?.totalDeductions === "string" &&
+        typeof summary?.netPay === "string",
+        "Calculation response is missing decimal-string financial totals."
+      );
+
+      assert(
+        Array.isArray(calculationData?.earnings) &&
+        Array.isArray(calculationData?.deductions),
+        "Calculation response is missing earnings or deductions."
+      );
+
+      assert(
+        adminCalculation.result.data?.assignmentId === assignmentId,
+        "Calculation response returned an unexpected assignment."
+      );
+
+      const invalidCalculationDate = await api(
+        `/payroll/calculate/${assignmentEmployeeId}`,
+        "POST",
+        adminToken,
+        { asOf: "2026-02-31" }
+      );
+
+      assert(
+        invalidCalculationDate.status === 400,
+        "Invalid calculation date was not rejected."
+      );
+
+      const invalidCalculationId = await api(
+        "/payroll/calculate/not-a-uuid",
+        "POST",
+        adminToken,
+        { asOf: startDate }
+      );
+
+      assert(
+        invalidCalculationId.status === 400,
+        "Malformed calculation employee ID was not rejected."
+      );
+
+      const missingAssignmentCalculation = await api(
+        `/payroll/calculate/${assignmentEmployeeId}`,
+        "POST",
+        adminToken,
+        { asOf: "1900-01-01" }
+      );
+
+      assert(
+        missingAssignmentCalculation.status === 404,
+        "Calculation without an effective salary assignment was not rejected."
+      );
+
+      const unauthorizedCalculation = await api(
+        `/payroll/calculate/${assignmentEmployeeId}`,
+        "POST",
+        employeeToken,
+        { asOf: startDate }
+      );
+
+      assert(
+        unauthorizedCalculation.status === 403,
+        "Employee was able to calculate another employee's payroll."
+      );
+
+      if (assignmentEmployeeId === qaEmployeeId) {
+        const selfCalculation = await api(
+          "/payroll/calculate/me",
+          "POST",
+          employeeToken,
+          { asOf: startDate }
+        );
+
+        assert(
+          selfCalculation.status === 200,
+          `Employee self-calculation failed: ${selfCalculation.result.message}`
+        );
+
+        assert(
+          selfCalculation.result.data?.employeeId === qaEmployeeId,
+          "Self-calculation returned the wrong employee."
+        );
+
+        assert(
+          selfCalculation.result.data?.assignmentId === assignmentId,
+          "Self-calculation returned the wrong salary assignment."
+        );
+
+        console.log("PASS: Employee self-calculation and administrator calculation.");
+      } else {
+        console.log(
+          "SKIP: QA employee already has an overlapping assignment; self-calculation data was preserved."
+        );
+      }
+
+      console.log(
+        "PASS: Admin calculation, decimal output, invalid date, invalid ID, missing assignment and RBAC."
+      );
 
       const overlapAttempt = await api("/payroll/assignments", "POST", adminToken, {
         employeeId: assignmentEmployeeId,
@@ -523,9 +646,9 @@ async function main() {
     console.log("PASS: Invalid and missing resource handling.");
 
     completed = true;
-    console.log("\nALL BATCH 12 PAYROLL INTEGRATION CHECKS PASSED.");
+    console.log("\nALL BATCH 13 PAYROLL INTEGRATION CHECKS PASSED.");
   } finally {
-    console.log("\nCleaning up Batch 12 QA data...");
+    console.log("\nCleaning up Batch 13 QA data...");
 
     for (const assignmentId of assignmentIds) {
       await prisma.salaryAssignment.deleteMany({
@@ -604,13 +727,13 @@ async function main() {
   }
 
   if (!completed) {
-    throw new Error("Batch 12 payroll integration test did not complete.");
+    throw new Error("Batch 13 payroll integration test did not complete.");
   }
 }
 
 main()
   .catch(error => {
-    console.error("BATCH 12 PAYROLL TEST FAILED:", error.message);
+    console.error("BATCH 13 PAYROLL TEST FAILED:", error.message);
     process.exitCode = 1;
   })
   .finally(async () => {
