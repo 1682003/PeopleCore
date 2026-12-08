@@ -80,11 +80,14 @@ model User {
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
+  sessions        AuthSession[]
+
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   employee        Employee?    @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([organizationId, email])
   @@unique([employeeId, organizationId])
+  @@unique([id, organizationId])
   @@index([organizationId, role])
   @@index([organizationId, status])
 }
@@ -224,4 +227,25 @@ model Employment {
   employee          Employee       @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@index([organizationId, employeeId, startDate])
+}
+
+model AuthSession {
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @db.Uuid
+  organizationId String    @db.Uuid
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  replacedById   String?   @db.Uuid
+  lastUsedAt     DateTime?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime  @default(now())
+
+  user           User      @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([userId, organizationId])
+  @@index([organizationId, expiresAt])
+  @@index([revokedAt])
 }
