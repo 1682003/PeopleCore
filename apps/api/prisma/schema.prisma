@@ -7,6 +7,13 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum LeaveRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
 enum UserRole {
   EMPLOYEE
   MANAGER
@@ -115,6 +122,9 @@ model Organization {
   attendanceEvents  AttendanceEvent[]
   shiftTemplates    ShiftTemplate[]
   shiftAssignments  ShiftAssignment[]
+  leaveTypes        LeaveType[]
+  leaveBalances     LeaveBalance[]
+  leaveRequests     LeaveRequest[]
 
   @@index([isActive])
 }
@@ -185,6 +195,8 @@ model Employee {
   attendanceRecords AttendanceRecord[]
   attendanceEvents  AttendanceEvent[]
   shiftAssignments  ShiftAssignment[]
+  leaveBalances     LeaveBalance[]
+  leaveRequests     LeaveRequest[]
 
   @@unique([organizationId, employeeNumber])
   @@unique([id, organizationId])
@@ -498,4 +510,72 @@ model ShiftAssignment {
   @@index([organizationId, effectiveFrom, effectiveTo])
   @@index([organizationId, shiftTemplateId])
   @@map("shift_assignments")
+}
+
+model LeaveType {
+  id                    String   @id @default(uuid()) @db.Uuid
+  organizationId        String   @db.Uuid
+  name                  String
+  code                  String
+  description           String?
+  isPaid                Boolean  @default(true)
+  annualEntitlementDays Int      @default(0)
+  maxConsecutiveDays    Int?
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  balances     LeaveBalance[]
+  requests     LeaveRequest[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("leave_types")
+}
+
+model LeaveBalance {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @db.Uuid
+  employeeId      String   @db.Uuid
+  leaveTypeId     String   @db.Uuid
+  year            Int
+  entitlementDays Int
+  usedDays        Int      @default(0)
+  pendingDays     Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  leaveType    LeaveType    @relation(fields: [leaveTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, employeeId, leaveTypeId, year])
+  @@unique([id, organizationId])
+  @@index([organizationId, year])
+  @@map("leave_balances")
+}
+
+model LeaveRequest {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @db.Uuid
+  employeeId     String             @db.Uuid
+  leaveTypeId    String             @db.Uuid
+  startDate      DateTime           @db.Date
+  endDate        DateTime           @db.Date
+  workingDays    Int
+  reason         String
+  status         LeaveRequestStatus @default(PENDING)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  leaveType    LeaveType    @relation(fields: [leaveTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, employeeId, status])
+  @@index([organizationId, startDate, endDate])
+  @@map("leave_requests")
 }
