@@ -7,6 +7,7 @@ import helmet from "helmet";
 import { prisma } from "./lib/prisma";
 import authRouter, { authErrorHandler } from "./auth/auth.routes";
 import employeesRouter from "./employees/employees.routes";
+import organizationRouter from "./organization/organization.routes";
 
 const app = express();
 
@@ -52,6 +53,7 @@ app.get("/health/ready", async (_req, res) => {
 
 app.use("/auth", authRouter);
 app.use("/employees", employeesRouter);
+app.use("/", organizationRouter);
 
 app.use(authErrorHandler);
 
