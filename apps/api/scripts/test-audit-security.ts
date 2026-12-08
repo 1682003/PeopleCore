@@ -1,4 +1,4 @@
-﻿import dotenv from "dotenv";
+import dotenv from "dotenv";
 dotenv.config({ path: "../../.env" });
 
 import crypto from "node:crypto";
@@ -109,7 +109,6 @@ async function main() {
       data: { passwordHash: await hashPassword(employeePassword) },
     });
 
-    const adminLogin = await api("/auth/login", undefined);
     // Login uses POST, so perform it separately.
     const adminResponse = await fetch(`${BASE}/auth/login`, {
       method: "POST",
