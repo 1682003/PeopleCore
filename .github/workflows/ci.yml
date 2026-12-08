@@ -73,6 +73,11 @@ jobs:
       - name: Apply database migrations
         run: npm run db:deploy --workspace @peoplecore/api
 
+      - name: Generate and verify API documentation
+        run: |
+          node scripts/generate-api-docs.mjs
+          git diff --exit-code -- docs/API-ROUTES.md
+
       - name: Build API
         run: npm run build --workspace @peoplecore/api
 
