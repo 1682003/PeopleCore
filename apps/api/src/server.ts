@@ -1,4 +1,4 @@
-﻿import dotenv from "dotenv";
+import dotenv from "dotenv";
 dotenv.config({ path: "../../.env" });
 
 import express from "express";
@@ -6,6 +6,7 @@ import cors from "cors";
 import helmet from "helmet";
 import { prisma } from "./lib/prisma";
 import authRouter, { authErrorHandler } from "./auth/auth.routes";
+import employeesRouter from "./employees/employees.routes";
 
 const app = express();
 
@@ -50,6 +51,7 @@ app.get("/health/ready", async (_req, res) => {
 });
 
 app.use("/auth", authRouter);
+app.use("/employees", employeesRouter);
 
 app.use(authErrorHandler);
 
