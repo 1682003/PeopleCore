@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -111,6 +111,8 @@ export default function Home() {
 
     if (saved && savedUser) {
       try {
+        // Session restoration reads browser storage; this state update is intentional.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setToken(saved);
         setUser(JSON.parse(savedUser));
         loadAnalytics(saved);
@@ -422,7 +424,7 @@ export default function Home() {
             <section className="panel" style={{ marginTop: 28 }}>
               <h2>{section} management</h2>
               <p className="muted">
-                This module's backend service is part of PeopleCore. Its frontend
+                This module&apos;s backend service is part of PeopleCore. Its frontend
                 screens and API workflows are not yet connected in this build.
               </p>
               <div className="data-row">

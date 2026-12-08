@@ -374,7 +374,11 @@ export default function WorkspacePage() {
     const savedRefresh = sessionStorage.getItem("peoplecore_workspace_refresh") || "";
     const savedUser = sessionStorage.getItem("peoplecore_workspace_user");
 
-    if (savedToken) setToken(savedToken);
+    if (savedToken) {
+      // Restore the existing browser session on initial mount.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setToken(savedToken);
+    }
     if (savedRefresh) setRefreshToken(savedRefresh);
 
     if (savedUser) {
