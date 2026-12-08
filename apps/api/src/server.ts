@@ -15,6 +15,7 @@ import organizationRouter from "./organization/organization.routes";
 import onboardingRouter from "./onboarding/onboarding.routes";
 import documentsRouter from "./documents/documents.routes";
 import auditRouter from "./audit/audit.routes";
+import analyticsRouter from "./analytics/analytics.routes";
 
 const app = express();
 
@@ -22,7 +23,7 @@ app.use(helmet());
 
 app.use(
   cors({
-    origin: process.env.WEB_ORIGIN || "http://localhost:3201",
+    origin: [process.env.WEB_ORIGIN || "http://localhost:3201", "http://localhost:3202"],
   })
 );
 
@@ -63,6 +64,7 @@ app.use("/employees", employeesRouter);
 app.use("/onboarding", onboardingRouter);
 app.use("/documents", documentsRouter);
 app.use("/audit", auditRouter);
+app.use("/analytics", analyticsRouter);
 app.use("/attendance", attendanceRouter);
 app.use("/shifts", shiftsRouter);
 app.use("/leave", leaveRouter);

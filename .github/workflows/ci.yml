@@ -1,0 +1,96 @@
+name: PeopleCore CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: peoplecore-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      NODE_ENV: test
+      POSTGRES_PASSWORD: ci-only-password
+      DATABASE_URL: postgresql://peoplecore:ci-only-password@localhost:25532/peoplecore?schema=public
+      ANALYTICS_INTERNAL_TOKEN: ci-only-token-not-for-production
+      WEB_ORIGIN: http://localhost:3201
+      API_PORT: 4202
+      WEB_PORT: 3201
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Start infrastructure and Python services
+        run: docker compose up -d --build postgres redis payroll analytics
+
+      - name: Wait for PostgreSQL
+        shell: bash
+        run: |
+          for i in {1..30}; do
+            if docker compose exec -T postgres pg_isready -U peoplecore -d peoplecore; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs postgres
+          exit 1
+
+      - name: Generate Prisma client
+        run: npm run db:generate --workspace @peoplecore/api
+
+      - name: Validate Prisma schema
+        run: npm run db:validate --workspace @peoplecore/api
+
+      - name: Apply database migrations
+        run: npm run db:deploy --workspace @peoplecore/api
+
+      - name: Build API
+        run: npm run build --workspace @peoplecore/api
+
+      - name: Authentication tests
+        run: npm run test:auth --workspace @peoplecore/api
+
+      - name: RBAC tests
+        run: npm run test:rbac --workspace @peoplecore/api
+
+      - name: Payroll tests
+        run: docker compose exec -T payroll python -m pytest -q
+
+      - name: Analytics tests
+        run: docker compose exec -T analytics python -m pytest -q
+
+      - name: Build frontend
+        run: npm run build --workspace web
+
+      - name: Cleanup
+        if: always()
+        run: docker compose down

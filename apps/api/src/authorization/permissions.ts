@@ -1,4 +1,4 @@
-import { UserRole } from "@prisma/client";
+﻿import { UserRole } from "@prisma/client";
 
 export const PERMISSIONS = [
   "employee:read:self",
@@ -7,46 +7,36 @@ export const PERMISSIONS = [
   "employee:create",
   "employee:update",
   "employee:deactivate",
-
   "organization:read",
   "organization:manage",
-
   "department:read",
   "department:manage",
-
   "onboarding:manage",
   "documents:manage",
   "documents:verify",
-
   "attendance:read:self",
   "attendance:write:self",
   "attendance:read:team",
   "attendance:manage",
-
   "shift:manage",
-
   "shift:read:organization",
-
   "shift:read:self",
-
   "leave:request",
   "leave:read:self",
   "leave:read:team",
   "leave:approve",
   "leave:manage",
-
   "payroll:read:self",
   "payroll:read:organization",
   "payroll:manage",
   "payroll:process",
-
   "performance:read:self",
   "performance:read:team",
   "performance:manage",
-
   "audit:read",
   "user:manage",
   "reports:read",
+  "analytics:read",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -97,6 +87,7 @@ const hrPermissions: Permission[] = [
   "audit:read",
   "user:manage",
   "reports:read",
+  "analytics:read",
 ];
 
 const payrollPermissions: Permission[] = [
@@ -107,6 +98,7 @@ const payrollPermissions: Permission[] = [
   "payroll:process",
   "audit:read",
   "reports:read",
+  "analytics:read",
 ];
 
 const administratorPermissions: Permission[] = [...PERMISSIONS];
