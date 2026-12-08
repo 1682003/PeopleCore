@@ -1056,4 +1056,612 @@ router.post(
   })
 );
 
+
+// -----------------------------------------------------------------------------
+// BATCH15_PERSISTENT_PAYROLL_RUNS
+// PERSISTENT PAYROLL PROCESSING AND HISTORICAL SNAPSHOTS
+// -----------------------------------------------------------------------------
+
+const payrollRunSchema = z.object({
+  periodStart: z.string(),
+  periodEnd: z.string(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+}).strict();
+
+function isValidPayrollAmount(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^\d{1,12}(\.\d{1,2})?$/.test(value) &&
+    Number.isFinite(Number(value));
+}
+
+async function calculatePayrollSnapshot(
+  employeeId: string,
+  organizationId: string,
+  effectiveDate: Date
+) {
+  const assignment = await prisma.salaryAssignment.findFirst({
+    where: {
+      employeeId,
+      organizationId,
+      status: SalaryAssignmentStatus.ACTIVE,
+      effectiveFrom: { lte: effectiveDate },
+      OR: [
+        { effectiveTo: null },
+        { effectiveTo: { gte: effectiveDate } },
+      ],
+    },
+    include: {
+      structure: {
+        include: {
+          components: {
+            include: {
+              component: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: {
+      effectiveFrom: "desc",
+    },
+  });
+
+  if (!assignment) {
+    throw new Error(
+      `No active salary assignment for employee ${employeeId}.`
+    );
+  }
+
+  if (!assignment.structure.isActive) {
+    throw new Error(
+      `Inactive salary structure for employee ${employeeId}.`
+    );
+  }
+
+  if (assignment.structure.components.length === 0) {
+    throw new Error(
+      `Empty salary structure for employee ${employeeId}.`
+    );
+  }
+
+  const components = [];
+
+  for (const item of assignment.structure.components) {
+    const component = item.component;
+
+    if (!component.isActive) {
+      throw new Error(
+        `Inactive salary component for employee ${employeeId}.`
+      );
+    }
+
+    if (
+      component.calculationType === SalaryCalculationType.FIXED &&
+      item.fixedAmount === null
+    ) {
+      throw new Error(
+        `Missing fixed amount for employee ${employeeId}.`
+      );
+    }
+
+    if (
+      component.calculationType === SalaryCalculationType.PERCENTAGE &&
+      (
+        item.percentage === null ||
+        !component.percentageBase
+      )
+    ) {
+      throw new Error(
+        `Invalid percentage configuration for employee ${employeeId}.`
+      );
+    }
+
+    components.push({
+      code: component.code,
+      name: component.name,
+      category: component.category,
+      calculationType: component.calculationType,
+      percentageBase: component.percentageBase,
+      ...(item.fixedAmount !== null
+        ? { fixedAmount: item.fixedAmount.toString() }
+        : {}),
+      ...(item.percentage !== null
+        ? { percentage: item.percentage.toString() }
+        : {}),
+    });
+  }
+
+  const configuration = await prisma.payrollConfiguration.findUnique({
+    where: { organizationId },
+    select: { currency: true },
+  });
+
+  const currency =
+    assignment.structure.currency ||
+    configuration?.currency ||
+    "INR";
+
+  const serviceUrl = (
+    process.env.PAYROLL_SERVICE_URL ||
+    "http://localhost:28001"
+  ).replace(/\/+$/, "");
+
+  let response: globalThis.Response;
+
+  try {
+    response = await fetch(`${serviceUrl}/calculate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        employeeId,
+        currency,
+        components,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    throw new Error("Payroll calculation service unavailable or timed out.");
+  }
+
+  if (!response.ok) {
+    throw new Error("Payroll calculation service rejected the request.");
+  }
+
+  let result: unknown;
+
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error("Payroll calculation service returned invalid JSON.");
+  }
+
+  if (!isCalculationRecord(result) || result.success !== true) {
+    throw new Error("Invalid payroll calculation response.");
+  }
+
+  const calculation = result.data;
+
+  if (
+    !isCalculationRecord(calculation) ||
+    !isCalculationRecord(calculation.summary) ||
+    !Array.isArray(calculation.earnings) ||
+    !Array.isArray(calculation.deductions)
+  ) {
+    throw new Error("Invalid payroll calculation structure.");
+  }
+
+  const summary = calculation.summary;
+
+  const basicSalary = summary.basicSalary;
+  const grossEarnings = summary.grossEarnings;
+  const totalDeductions = summary.totalDeductions;
+  const netPay = summary.netPay;
+
+  if (
+    !isValidPayrollAmount(basicSalary) ||
+    !isValidPayrollAmount(grossEarnings) ||
+    !isValidPayrollAmount(totalDeductions) ||
+    !isValidPayrollAmount(netPay)
+  ) {
+    throw new Error("Payroll calculation contains invalid monetary amounts.");
+  }
+
+  return {
+    employeeId,
+    assignmentId: assignment.id,
+    currency,
+    basicSalary,
+    grossEarnings,
+    totalDeductions,
+    netPay,
+    snapshot: {
+      employeeId,
+      assignmentId: assignment.id,
+      salaryStructure: {
+        id: assignment.structure.id,
+        name: assignment.structure.name,
+        code: assignment.structure.code,
+        version: assignment.structure.version,
+        currency: assignment.structure.currency,
+      },
+      effectiveDate: effectiveDate.toISOString().slice(0, 10),
+      calculation,
+    },
+  };
+}
+
+// CREATE PAYROLL RUN
+router.post(
+  "/runs",
+  requirePermission("payroll:process"),
+  asyncHandler(async (req, res) => {
+    const parsed = payrollRunSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      error(res, 400, "Invalid payroll run details.");
+      return;
+    }
+
+    const periodStart = parseDate(parsed.data.periodStart);
+    const periodEnd = parseDate(parsed.data.periodEnd);
+
+    if (
+      !periodStart ||
+      !periodEnd ||
+      periodStart > periodEnd
+    ) {
+      error(res, 400, "Invalid payroll period.");
+      return;
+    }
+
+    const organizationId = req.auth!.organizationId;
+    const userId = req.auth!.userId;
+    const idempotencyKey = parsed.data.idempotencyKey;
+
+    const existing = await prisma.payrollRun.findUnique({
+      where: {
+        organizationId_idempotencyKey: {
+          organizationId,
+          idempotencyKey,
+        },
+      },
+      include: {
+        _count: {
+          select: { records: true },
+        },
+      },
+    });
+
+    if (existing) {
+      if (
+        existing.periodStart.getTime() !== periodStart.getTime() ||
+        existing.periodEnd.getTime() !== periodEnd.getTime()
+      ) {
+        error(res, 409, "Idempotency key was already used for another period.");
+        return;
+      }
+
+      res.status(existing.status === "PROCESSING" ? 202 : 200).json({
+        success: true,
+        message: "Existing payroll run returned.",
+        data: existing,
+      });
+      return;
+    }
+
+    const duplicatePeriod = await prisma.payrollRun.findUnique({
+      where: {
+        organizationId_periodStart_periodEnd: {
+          organizationId,
+          periodStart,
+          periodEnd,
+        },
+      },
+    });
+
+    if (duplicatePeriod) {
+      error(res, 409, "A payroll run already exists for this period.");
+      return;
+    }
+
+    let run;
+
+    try {
+      run = await prisma.payrollRun.create({
+        data: {
+          organizationId,
+          createdByUserId: userId,
+          periodStart,
+          periodEnd,
+          idempotencyKey,
+          status: "PROCESSING",
+        },
+      });
+    } catch (err) {
+      if (isConflict(err)) {
+        const repeated = await prisma.payrollRun.findUnique({
+          where: {
+            organizationId_idempotencyKey: {
+              organizationId,
+              idempotencyKey,
+            },
+          },
+        });
+
+        if (repeated) {
+          res.status(202).json({
+            success: true,
+            message: "Payroll run is already being processed or was processed.",
+            data: repeated,
+          });
+          return;
+        }
+
+        error(res, 409, "A conflicting payroll run already exists.");
+        return;
+      }
+
+      throw err;
+    }
+
+    try {
+      const employees = await prisma.employee.findMany({
+        where: {
+          organizationId,
+          employmentStatus: "ACTIVE",
+        },
+        select: {
+          id: true,
+        },
+        orderBy: {
+          employeeNumber: "asc",
+        },
+      });
+
+      if (employees.length === 0) {
+        throw new Error("No active employees found for payroll processing.");
+      }
+
+      const snapshots: Prisma.PayrollRecordCreateManyInput[] = [];
+
+      let totalGross = new Prisma.Decimal(0);
+      let totalDeductions = new Prisma.Decimal(0);
+      let totalNet = new Prisma.Decimal(0);
+      let runCurrency: string | null = null;
+
+      // Sequential calculation avoids overloading the Python service.
+      for (const employee of employees) {
+        const calculated = await calculatePayrollSnapshot(
+          employee.id,
+          organizationId,
+          periodEnd
+        );
+
+        if (runCurrency === null) {
+          runCurrency = calculated.currency;
+        } else if (runCurrency !== calculated.currency) {
+          throw new Error(
+            "Mixed currencies are not supported in a single payroll run."
+          );
+        }
+
+        totalGross = totalGross.plus(calculated.grossEarnings);
+        totalDeductions = totalDeductions.plus(calculated.totalDeductions);
+        totalNet = totalNet.plus(calculated.netPay);
+
+        snapshots.push({
+          organizationId,
+          payrollRunId: run.id,
+          employeeId: calculated.employeeId,
+          salaryAssignmentId: calculated.assignmentId,
+          currency: calculated.currency,
+          basicSalary: new Prisma.Decimal(calculated.basicSalary),
+          grossEarnings: new Prisma.Decimal(calculated.grossEarnings),
+          totalDeductions: new Prisma.Decimal(calculated.totalDeductions),
+          netPay: new Prisma.Decimal(calculated.netPay),
+          snapshot: calculated.snapshot as Prisma.InputJsonValue,
+        });
+      }
+
+      // Records and COMPLETED status are committed together.
+      const completedRun = await prisma.$transaction(async tx => {
+        await tx.payrollRecord.createMany({
+          data: snapshots,
+        });
+
+        return tx.payrollRun.update({
+          where: { id: run.id },
+          data: {
+            status: "COMPLETED",
+            currency: runCurrency ?? "INR",
+            employeeCount: snapshots.length,
+            totalGross,
+            totalDeductions,
+            totalNet,
+            processedAt: new Date(),
+            failureMessage: null,
+          },
+          include: {
+            _count: {
+              select: { records: true },
+            },
+          },
+        });
+      });
+
+      res.status(201).json({
+        success: true,
+        message: "Payroll run completed successfully.",
+        data: completedRun,
+      });
+    } catch (err) {
+      const failureMessage = (
+        err instanceof Error
+          ? err.message
+          : "Unknown payroll processing failure."
+      ).slice(0, 1000);
+
+      await prisma.payrollRun.update({
+        where: { id: run.id },
+        data: {
+          status: "FAILED",
+          failureMessage,
+          processedAt: new Date(),
+          employeeCount: 0,
+          totalGross: new Prisma.Decimal(0),
+          totalDeductions: new Prisma.Decimal(0),
+          totalNet: new Prisma.Decimal(0),
+        },
+      });
+
+      error(res, 422, `Payroll run failed: ${failureMessage}`);
+    }
+  })
+);
+
+// LIST ORGANIZATION PAYROLL RUNS
+router.get(
+  "/runs",
+  requirePermission("payroll:read:organization"),
+  asyncHandler(async (req, res) => {
+    const organizationId = req.auth!.organizationId;
+
+    const parsedLimit = Number(req.query.limit ?? 25);
+    const limit = Number.isInteger(parsedLimit)
+      ? Math.min(Math.max(parsedLimit, 1), 100)
+      : 25;
+
+    const data = await prisma.payrollRun.findMany({
+      where: { organizationId },
+      include: {
+        _count: {
+          select: { records: true },
+        },
+      },
+      orderBy: [
+        { createdAt: "desc" },
+      ],
+      take: limit,
+    });
+
+    res.json({
+      success: true,
+      data,
+    });
+  })
+);
+
+// PAYROLL RUN DETAIL
+router.get(
+  "/runs/:runId",
+  requirePermission("payroll:read:organization"),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.runId).success) {
+      error(res, 400, "Invalid payroll run ID.");
+      return;
+    }
+
+    const data = await prisma.payrollRun.findFirst({
+      where: {
+        id: req.params.runId,
+        organizationId: req.auth!.organizationId,
+      },
+      include: {
+        _count: {
+          select: { records: true },
+        },
+      },
+    });
+
+    if (!data) {
+      error(res, 404, "Payroll run not found.");
+      return;
+    }
+
+    res.json({ success: true, data });
+  })
+);
+
+// PAYROLL RUN RECORDS
+router.get(
+  "/runs/:runId/records",
+  requirePermission("payroll:read:organization"),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.runId).success) {
+      error(res, 400, "Invalid payroll run ID.");
+      return;
+    }
+
+    const organizationId = req.auth!.organizationId;
+
+    const run = await prisma.payrollRun.findFirst({
+      where: {
+        id: req.params.runId,
+        organizationId,
+      },
+      select: { id: true },
+    });
+
+    if (!run) {
+      error(res, 404, "Payroll run not found.");
+      return;
+    }
+
+    const data = await prisma.payrollRecord.findMany({
+      where: {
+        payrollRunId: run.id,
+        organizationId,
+      },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            employeeNumber: true,
+            firstName: true,
+            lastName: true,
+          },
+        },
+      },
+      orderBy: {
+        employee: {
+          employeeNumber: "asc",
+        },
+      },
+    });
+
+    res.json({ success: true, data });
+  })
+);
+
+// EMPLOYEE PAYROLL HISTORY
+router.get(
+  "/records/me",
+  requirePermission("payroll:read:self"),
+  asyncHandler(async (req, res) => {
+    const user = await prisma.user.findFirst({
+      where: {
+        id: req.auth!.userId,
+        organizationId: req.auth!.organizationId,
+      },
+      select: {
+        employeeId: true,
+      },
+    });
+
+    if (!user?.employeeId) {
+      error(res, 404, "Your account is not linked to an employee record.");
+      return;
+    }
+
+    const data = await prisma.payrollRecord.findMany({
+      where: {
+        employeeId: user.employeeId,
+        organizationId: req.auth!.organizationId,
+        payrollRun: {
+          status: "COMPLETED",
+        },
+      },
+      include: {
+        payrollRun: {
+          select: {
+            id: true,
+            periodStart: true,
+            periodEnd: true,
+            status: true,
+            processedAt: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+      take: 100,
+    });
+
+    res.json({ success: true, data });
+  })
+);
+
 export default router;

@@ -98,15 +98,17 @@ enum EmployeeDocumentCategory {
 }
 
 model Organization {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
-  slug      String   @unique
-  legalName String?
-  timezone  String   @default("Asia/Kolkata")
-  currency  String   @default("INR")
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  payrollRuns    PayrollRun[]
+  payrollRecords PayrollRecord[]
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String
+  slug           String          @unique
+  legalName      String?
+  timezone       String          @default("Asia/Kolkata")
+  currency       String          @default("INR")
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   users                    User[]
   employees                Employee[]
@@ -136,19 +138,20 @@ model Organization {
 }
 
 model User {
-  id              String     @id @default(uuid()) @db.Uuid
-  organizationId  String     @db.Uuid
-  employeeId      String?    @db.Uuid
-  email           String
-  passwordHash    String?
-  firstName       String
-  lastName        String
-  role            UserRole   @default(EMPLOYEE)
-  status          UserStatus @default(INVITED)
-  emailVerifiedAt DateTime?
-  lastLoginAt     DateTime?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  createdPayrollRuns PayrollRun[] @relation("PayrollRunCreator")
+  id                 String       @id @default(uuid()) @db.Uuid
+  organizationId     String       @db.Uuid
+  employeeId         String?      @db.Uuid
+  email              String
+  passwordHash       String?
+  firstName          String
+  lastName           String
+  role               UserRole     @default(EMPLOYEE)
+  status             UserStatus   @default(INVITED)
+  emailVerifiedAt    DateTime?
+  lastLoginAt        DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
   sessions                 AuthSession[]
   uploadedDocuments        EmployeeDocument[]        @relation("DocumentUploader")
@@ -168,6 +171,7 @@ model User {
 }
 
 model Employee {
+  payrollRecords   PayrollRecord[]
   id               String           @id @default(uuid()) @db.Uuid
   organizationId   String           @db.Uuid
   employeeNumber   String
@@ -676,6 +680,12 @@ enum SalaryAssignmentStatus {
   CANCELLED
 }
 
+enum PayrollRunStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 model PayrollConfiguration {
   id                        String   @id @default(uuid()) @db.Uuid
   organizationId            String   @unique @db.Uuid
@@ -762,6 +772,7 @@ model SalaryStructureComponent {
 }
 
 model SalaryAssignment {
+  payrollRecords    PayrollRecord[]
   id                String                 @id @default(uuid()) @db.Uuid
   organizationId    String                 @db.Uuid
   employeeId        String                 @db.Uuid
@@ -783,4 +794,61 @@ model SalaryAssignment {
   @@index([organizationId, employeeId, status])
   @@index([organizationId, effectiveFrom, effectiveTo])
   @@map("salary_assignments")
+}
+
+model PayrollRun {
+  id              String           @id @default(uuid()) @db.Uuid
+  organizationId  String           @db.Uuid
+  periodStart     DateTime         @db.Date
+  periodEnd       DateTime         @db.Date
+  status          PayrollRunStatus @default(PROCESSING)
+  idempotencyKey  String
+  currency        String           @default("INR")
+  employeeCount   Int              @default(0)
+  totalGross      Decimal          @default(0) @db.Decimal(14, 2)
+  totalDeductions Decimal          @default(0) @db.Decimal(14, 2)
+  totalNet        Decimal          @default(0) @db.Decimal(14, 2)
+  createdByUserId String           @db.Uuid
+  processedAt     DateTime?
+  failureMessage  String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User         @relation("PayrollRunCreator", fields: [createdByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  records PayrollRecord[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, periodStart, periodEnd])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, periodStart, periodEnd])
+  @@map("payroll_runs")
+}
+
+model PayrollRecord {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @db.Uuid
+  payrollRunId       String   @db.Uuid
+  employeeId         String   @db.Uuid
+  salaryAssignmentId String   @db.Uuid
+  currency           String   @default("INR")
+  basicSalary        Decimal  @db.Decimal(14, 2)
+  grossEarnings      Decimal  @db.Decimal(14, 2)
+  totalDeductions    Decimal  @db.Decimal(14, 2)
+  netPay             Decimal  @db.Decimal(14, 2)
+  snapshot           Json
+  createdAt          DateTime @default(now())
+
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  payrollRun       PayrollRun       @relation(fields: [payrollRunId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee         Employee         @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  salaryAssignment SalaryAssignment @relation(fields: [salaryAssignmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([payrollRunId, employeeId])
+  @@unique([id, organizationId])
+  @@index([organizationId, employeeId, createdAt])
+  @@index([organizationId, payrollRunId])
+  @@map("payroll_records")
 }

@@ -76,6 +76,7 @@ async function main() {
   const componentIds: string[] = [];
   const structureIds: string[] = [];
   const assignmentIds: string[] = [];
+  const payrollRunIds: string[] = [];
 
   const code = `PAYQA${crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()}`;
 
@@ -170,7 +171,7 @@ async function main() {
 
     const fixedComponent = await api("/payroll/components", "POST", adminToken, {
       name: "QA Basic Salary",
-      code: `${code}_BASIC`,
+      code: "BASIC",
       description: "Automated integration test",
       category: "EARNING",
       calculationType: "FIXED",
@@ -209,7 +210,7 @@ async function main() {
 
     const duplicate = await api("/payroll/components", "POST", adminToken, {
       name: "Duplicate QA Basic",
-      code: `${code}_BASIC`,
+      code: "BASIC",
       category: "EARNING",
       calculationType: "FIXED",
     });
@@ -466,6 +467,277 @@ async function main() {
       assert(typeof assignmentId === "string", "Assignment ID missing.");
       assignmentIds.push(assignmentId);
 
+      console.log("8B. Testing persistent payroll runs...");
+
+      assert(
+        assignmentEmployeeId === qaEmployeeId,
+        "Batch 15 QA requires the sole active employee to be the QA employee."
+      );
+
+      const successfulRunKey = `BATCH15_SUCCESS_${crypto.randomUUID()}`;
+      const successfulRunBody = {
+        periodStart: startDate,
+        periodEnd: endDate,
+        idempotencyKey: successfulRunKey,
+      };
+
+      const successfulRun = await api(
+        "/payroll/runs",
+        "POST",
+        adminToken,
+        successfulRunBody
+      );
+
+      assert(
+        successfulRun.status === 201,
+        `Payroll run creation failed: ${successfulRun.result.message}`
+      );
+
+      const successfulRunId = successfulRun.result.data?.id;
+      assert(
+        typeof successfulRunId === "string",
+        "Successful payroll run ID missing."
+      );
+      payrollRunIds.push(successfulRunId);
+
+      assert(
+        successfulRun.result.data?.status === "COMPLETED",
+        "Payroll run was not marked COMPLETED."
+      );
+      assert(
+        successfulRun.result.data?.employeeCount === 1,
+        "Payroll run employee count mismatch."
+      );
+      assert(
+        Number(successfulRun.result.data?._count?.records) === 1,
+        "Payroll run record count mismatch."
+      );
+
+      const persistedRecord = await prisma.payrollRecord.findFirst({
+        where: {
+          payrollRunId: successfulRunId,
+          organizationId: organization!.id,
+          employeeId: qaEmployeeId,
+        },
+      });
+
+      assert(Boolean(persistedRecord), "Payroll record was not persisted.");
+      assert(
+        persistedRecord!.salaryAssignmentId === assignmentId,
+        "Persisted record references the wrong salary assignment."
+      );
+
+      assert(
+        Number(successfulRun.result.data?.totalGross) ===
+          Number(persistedRecord!.grossEarnings),
+        "Payroll run gross total does not reconcile with persisted records."
+      );
+
+      assert(
+        Number(successfulRun.result.data?.totalDeductions) ===
+          Number(persistedRecord!.totalDeductions),
+        "Payroll run deductions do not reconcile with persisted records."
+      );
+
+      assert(
+        Number(successfulRun.result.data?.totalNet) ===
+          Number(persistedRecord!.netPay),
+        "Payroll run net total does not reconcile with persisted records."
+      );
+
+      assert(
+        Number(persistedRecord!.basicSalary) > 0,
+        "Persisted basic salary must be positive."
+      );
+
+      const repeatedRun = await api(
+        "/payroll/runs",
+        "POST",
+        adminToken,
+        successfulRunBody
+      );
+
+      assert(
+        repeatedRun.status === 200,
+        "Idempotent request did not return the existing completed run."
+      );
+      assert(
+        repeatedRun.result.data?.id === successfulRunId,
+        "Idempotent request created or returned a different run."
+      );
+
+      const reusedKeyDifferentPeriod = await api(
+        "/payroll/runs",
+        "POST",
+        adminToken,
+        {
+          periodStart: endDate,
+          periodEnd: endDate,
+          idempotencyKey: successfulRunKey,
+        }
+      );
+
+      assert(
+        reusedKeyDifferentPeriod.status === 409,
+        "Reusing an idempotency key for a different period was not rejected."
+      );
+
+      const duplicatePeriod = await api(
+        "/payroll/runs",
+        "POST",
+        adminToken,
+        {
+          ...successfulRunBody,
+          idempotencyKey: `BATCH15_DUPLICATE_${crypto.randomUUID()}`,
+        }
+      );
+
+      assert(
+        duplicatePeriod.status === 409,
+        "Duplicate payroll period was not rejected."
+      );
+
+      const runList = await api("/payroll/runs", "GET", adminToken);
+      assert(runList.status === 200, "Payroll run list failed.");
+      assert(
+        runList.result.data?.some(
+          (item: { id: string }) => item.id === successfulRunId
+        ),
+        "Completed run missing from organization run list."
+      );
+
+      const runDetail = await api(
+        `/payroll/runs/${successfulRunId}`,
+        "GET",
+        adminToken
+      );
+
+      assert(runDetail.status === 200, "Payroll run detail failed.");
+
+      const runRecords = await api(
+        `/payroll/runs/${successfulRunId}/records`,
+        "GET",
+        adminToken
+      );
+
+      assert(runRecords.status === 200, "Payroll run records endpoint failed.");
+      assert(
+        runRecords.result.data?.length === 1,
+        "Payroll run records endpoint returned an incorrect record count."
+      );
+
+      const employeeHistory = await api(
+        "/payroll/records/me",
+        "GET",
+        employeeToken
+      );
+
+      assert(employeeHistory.status === 200, "Employee payroll history failed.");
+      assert(
+        employeeHistory.result.data?.some(
+          (record: { payrollRunId?: string; payrollRun?: { id: string } }) =>
+            record.payrollRun?.id === successfulRunId
+        ),
+        "Employee could not see their own completed payroll record."
+      );
+
+      const employeeRunList = await api(
+        "/payroll/runs",
+        "GET",
+        employeeToken
+      );
+
+      assert(
+        employeeRunList.status === 403,
+        "Employee was able to access organization payroll runs."
+      );
+
+      const invalidRunId = await api(
+        "/payroll/runs/not-a-uuid",
+        "GET",
+        adminToken
+      );
+
+      assert(
+        invalidRunId.status === 400,
+        "Malformed payroll run ID was not rejected."
+      );
+
+      console.log(
+        "PASS: Payroll run creation, record persistence, totals, idempotency, duplicate-period protection, read APIs and employee self-history."
+      );
+
+      console.log("8C. Testing failed payroll run handling...");
+
+      const failedDateObject = new Date(baseDate);
+      failedDateObject.setUTCDate(failedDateObject.getUTCDate() - 1);
+      const failedDate = dateString(failedDateObject);
+
+      const failedRunKey = `BATCH15_FAILED_${crypto.randomUUID()}`;
+
+      const failedRunResponse = await api(
+        "/payroll/runs",
+        "POST",
+        adminToken,
+        {
+          periodStart: failedDate,
+          periodEnd: failedDate,
+          idempotencyKey: failedRunKey,
+        }
+      );
+
+      assert(
+        failedRunResponse.status === 422,
+        "Payroll run without an effective salary assignment was not rejected."
+      );
+
+      const failedRun = await prisma.payrollRun.findUnique({
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: organization!.id,
+            idempotencyKey: failedRunKey,
+          },
+        },
+      });
+
+      assert(Boolean(failedRun), "Failed payroll run was not persisted.");
+      assert(
+        failedRun!.status === "FAILED",
+        "Payroll run failure status was not persisted."
+      );
+
+      payrollRunIds.push(failedRun!.id);
+
+      const failedRecordCount = await prisma.payrollRecord.count({
+        where: { payrollRunId: failedRun!.id },
+      });
+
+      assert(
+        failedRecordCount === 0,
+        "Failed payroll run unexpectedly persisted payroll records."
+      );
+
+      const repeatedFailedRun = await api(
+        "/payroll/runs",
+        "POST",
+        adminToken,
+        {
+          periodStart: failedDate,
+          periodEnd: failedDate,
+          idempotencyKey: failedRunKey,
+        }
+      );
+
+      assert(
+        repeatedFailedRun.status === 200 &&
+        repeatedFailedRun.result.data?.status === "FAILED",
+        "Repeated failed-run request did not return the existing failed run."
+      );
+
+      console.log(
+        "PASS: Failed-run persistence, zero partial records and failed-run idempotency."
+      );
+
       console.log("8A. Testing authenticated payroll calculations...");
 
       const adminCalculation = await api(
@@ -646,9 +918,22 @@ async function main() {
     console.log("PASS: Invalid and missing resource handling.");
 
     completed = true;
-    console.log("\nALL BATCH 13 PAYROLL INTEGRATION CHECKS PASSED.");
+    console.log("\nALL BATCH 13 AND 15 PAYROLL INTEGRATION CHECKS PASSED.");
   } finally {
-    console.log("\nCleaning up Batch 13 QA data...");
+    console.log("\nCleaning up Batch 13 and 15 QA data...");
+
+    for (const payrollRunId of payrollRunIds) {
+      await prisma.payrollRecord.deleteMany({
+        where: { payrollRunId },
+      });
+
+      await prisma.payrollRun.deleteMany({
+        where: {
+          id: payrollRunId,
+          organizationId: organization!.id,
+        },
+      });
+    }
 
     for (const assignmentId of assignmentIds) {
       await prisma.salaryAssignment.deleteMany({
