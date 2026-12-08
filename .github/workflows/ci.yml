@@ -38,7 +38,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Setup Python
@@ -93,7 +93,12 @@ jobs:
       - name: Analytics tests
         run: docker compose exec -T analytics python -m pytest -q
 
+      - name: Lint frontend
+        run: npm run lint --workspace web
+
       - name: Build frontend
+        env:
+          NODE_ENV: production
         run: npm run build --workspace web
 
       - name: Cleanup
