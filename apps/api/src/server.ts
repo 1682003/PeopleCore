@@ -1,3 +1,4 @@
+import attendanceRouter from "./attendance/attendance.routes";
 import dotenv from "dotenv";
 dotenv.config({ path: "../../.env" });
 
@@ -57,6 +58,7 @@ app.use("/auth", authRouter);
 app.use("/employees", employeesRouter);
 app.use("/onboarding", onboardingRouter);
 app.use("/documents", documentsRouter);
+app.use("/attendance", attendanceRouter);
 app.use("/", organizationRouter);
 
 app.use(authErrorHandler);

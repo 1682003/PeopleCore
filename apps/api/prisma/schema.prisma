@@ -44,6 +44,21 @@ enum WorkMode {
 }
 
 
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  HALF_DAY
+  LATE
+  ON_LEAVE
+}
+enum AttendanceEventType {
+  CLOCK_IN
+  CLOCK_OUT
+  BREAK_START
+  BREAK_END
+  STATUS_CORRECTION
+}
+
 enum OnboardingStatus {
   NOT_STARTED
   IN_PROGRESS
@@ -95,8 +110,10 @@ model Organization {
   onboardingRecords OnboardingRecord[]
   onboardingTasks OnboardingTask[]
   employeeDocuments EmployeeDocument[]
+  attendanceRecords AttendanceRecord[]
 
   @@index([isActive])
+  attendanceEvents AttendanceEvent[]
 }
 
 model User {
@@ -162,6 +179,7 @@ model Employee {
   onboardingRecord OnboardingRecord?
   onboardingTasks OnboardingTask[]
   documents EmployeeDocument[]
+  attendanceRecords AttendanceRecord[]
 
   @@unique([organizationId, employeeNumber])
   @@unique([id, organizationId])
@@ -169,6 +187,7 @@ model Employee {
   @@index([organizationId, departmentId])
   @@index([managerId, organizationId])
   @@index([workEmail])
+  attendanceEvents AttendanceEvent[]
 }
 
 model Department {
@@ -268,6 +287,47 @@ model Employment {
   @@index([organizationId, employeeId, startDate])
 }
 
+
+model AttendanceRecord {
+  id              String           @id @default(uuid()) @db.Uuid
+  organizationId  String           @db.Uuid
+  employeeId      String           @db.Uuid
+  workDate        DateTime         @db.Date
+  clockInAt       DateTime?
+  clockOutAt      DateTime?
+  status          AttendanceStatus @default(PRESENT)
+  totalBreakMins  Int              @default(0)
+  notes           String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee        Employee         @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  breaks          AttendanceBreak[]
+
+  @@unique([organizationId, employeeId, workDate])
+  @@unique([id, organizationId])
+  @@index([organizationId, workDate, status])
+  @@index([employeeId, workDate])
+  events AttendanceEvent[]
+}
+
+model AttendanceBreak {
+  id                String           @id @default(uuid()) @db.Uuid
+  organizationId    String           @db.Uuid
+  attendanceId      String           @db.Uuid
+  startedAt         DateTime
+  endedAt           DateTime?
+  durationMinutes   Int?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  attendance        AttendanceRecord @relation(fields: [attendanceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, attendanceId])
+}
+
 model AuthSession {
   id             String    @id @default(uuid()) @db.Uuid
   userId         String    @db.Uuid
@@ -362,4 +422,24 @@ model EmployeeDocument {
   @@unique([organizationId, storageKey])
   @@index([organizationId, employeeId, status])
   @@index([organizationId, category])
+}
+
+model AttendanceEvent {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @db.Uuid
+  attendanceId   String             @db.Uuid
+  employeeId     String             @db.Uuid
+  actorUserId    String?            @db.Uuid
+  eventType      AttendanceEventType
+  occurredAt     DateTime           @default(now())
+  metadata       Json?
+  createdAt      DateTime           @default(now())
+
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  attendance     AttendanceRecord   @relation(fields: [attendanceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee       Employee           @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, attendanceId, occurredAt])
+  @@index([organizationId, employeeId, occurredAt])
 }

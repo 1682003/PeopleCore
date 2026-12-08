@@ -179,3 +179,11 @@ test("HR can access employees within their own organization", () => {
     true
   );
 });
+
+test("attendance write permissions are correctly assigned", () => {
+  assert.equal(hasPermission(UserRole.EMPLOYEE, "attendance:write:self"), true);
+  assert.equal(hasPermission(UserRole.MANAGER, "attendance:write:self"), true);
+  assert.equal(hasPermission(UserRole.HR_OFFICER, "attendance:write:self"), true);
+  assert.equal(hasPermission(UserRole.PAYROLL_SPECIALIST, "attendance:write:self"), false);
+  assert.equal(hasPermission(UserRole.ADMINISTRATOR, "attendance:write:self"), true);
+});
