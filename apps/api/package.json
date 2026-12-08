@@ -8,9 +8,15 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "lint": "eslint src",
-    "test": "jest --runInBand"
+    "test": "jest --runInBand",
+    "db:deploy": "prisma migrate deploy",
+    "db:validate": "prisma validate",
+    "db:migrate": "prisma migrate dev",
+    "db:generate": "prisma generate",
+    "db:studio": "prisma studio"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.0",
     "cors": "^2.8.6",
     "dotenv": "^16.6.1",
     "express": "^4.22.3",
@@ -25,6 +31,7 @@
     "@types/supertest": "^6.0.2",
     "concurrently": "^9.2.5",
     "jest": "^30.5.2",
+    "prisma": "^6.19.0",
     "supertest": "^7.0.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"

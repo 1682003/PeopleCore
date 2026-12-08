@@ -1,0 +1,227 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  EMPLOYEE
+  MANAGER
+  HR_OFFICER
+  PAYROLL_SPECIALIST
+  ADMINISTRATOR
+}
+
+enum UserStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  ON_LEAVE
+  NOTICE_PERIOD
+  TERMINATED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERN
+  TEMPORARY
+}
+
+enum WorkMode {
+  ONSITE
+  REMOTE
+  HYBRID
+}
+
+model Organization {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String       @unique
+  legalName   String?
+  timezone    String       @default("Asia/Kolkata")
+  currency    String       @default("INR")
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  users       User[]
+  employees   Employee[]
+  employments Employment[]
+  departments Department[]
+  teams       Team[]
+  jobTitles   JobTitle[]
+  locations   WorkLocation[]
+
+  @@index([isActive])
+}
+
+model User {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @db.Uuid
+  employeeId      String?      @db.Uuid
+  email           String
+  passwordHash    String?
+  firstName       String
+  lastName        String
+  role            UserRole     @default(EMPLOYEE)
+  status          UserStatus   @default(INVITED)
+  emailVerifiedAt DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee        Employee?    @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([organizationId, email])
+  @@unique([employeeId, organizationId])
+  @@index([organizationId, role])
+  @@index([organizationId, status])
+}
+
+model Employee {
+  id                String           @id @default(uuid()) @db.Uuid
+  organizationId    String           @db.Uuid
+  employeeNumber    String
+  firstName         String
+  middleName        String?
+  lastName          String
+  personalEmail     String?
+  workEmail         String?
+  phone             String?
+  dateOfBirth       DateTime?        @db.Date
+  dateOfJoining     DateTime         @db.Date
+  employmentStatus  EmploymentStatus @default(ACTIVE)
+  managerId         String?          @db.Uuid
+  departmentId      String?          @db.Uuid
+  teamId            String?          @db.Uuid
+  jobTitleId        String?          @db.Uuid
+  locationId        String?          @db.Uuid
+  workMode          WorkMode         @default(ONSITE)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user              User?
+  manager           Employee?        @relation("EmployeeManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  directReports     Employee[]       @relation("EmployeeManager")
+  department        Department?      @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  team              Team?            @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  jobTitle          JobTitle?        @relation(fields: [jobTitleId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  location          WorkLocation?    @relation(fields: [locationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employments       Employment[]
+
+  @@unique([organizationId, employeeNumber])
+  @@unique([id, organizationId])
+  @@index([organizationId, employmentStatus])
+  @@index([organizationId, departmentId])
+  @@index([managerId, organizationId])
+  @@index([workEmail])
+}
+
+model Department {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @db.Uuid
+  name            String
+  code            String
+  description     String?
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees       Employee[]
+  teams           Team[]
+
+  @@unique([organizationId, name])
+  @@unique([organizationId, code])
+  @@unique([id, organizationId])
+  @@index([organizationId, isActive])
+}
+
+model Team {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @db.Uuid
+  departmentId    String?      @db.Uuid
+  name            String
+  description     String?
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  department      Department?  @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employees       Employee[]
+
+  @@unique([organizationId, name])
+  @@unique([id, organizationId])
+  @@index([organizationId, departmentId])
+}
+
+model JobTitle {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @db.Uuid
+  title           String
+  description     String?
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees       Employee[]
+
+  @@unique([organizationId, title])
+  @@unique([id, organizationId])
+  @@index([organizationId, isActive])
+}
+
+model WorkLocation {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @db.Uuid
+  name            String
+  addressLine1    String?
+  addressLine2    String?
+  city            String?
+  state           String?
+  country         String       @default("India")
+  postalCode      String?
+  timezone        String       @default("Asia/Kolkata")
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees       Employee[]
+
+  @@unique([organizationId, name])
+  @@unique([id, organizationId])
+  @@index([organizationId, isActive])
+}
+
+model Employment {
+  id                String         @id @default(uuid()) @db.Uuid
+  organizationId    String         @db.Uuid
+  employeeId        String         @db.Uuid
+  employmentType    EmploymentType
+  startDate         DateTime       @db.Date
+  endDate           DateTime?      @db.Date
+  probationEndDate  DateTime?      @db.Date
+  noticePeriodDays  Int            @default(30)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  organization      Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee          Employee       @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, employeeId, startDate])
+}

@@ -2,31 +2,88 @@
 import cors from "cors";
 import helmet from "helmet";
 import dotenv from "dotenv";
+import { prisma } from "./lib/prisma";
 
-dotenv.config();
+dotenv.config({ path: "../../.env" });
 
 const app = express();
 
 app.use(helmet());
-app.use(cors({
-  origin: process.env.WEB_ORIGIN || "http://localhost:3201"
-}));
+
+app.use(
+  cors({
+    origin: process.env.WEB_ORIGIN || "http://localhost:3201",
+  })
+);
+
 app.use(express.json({ limit: "1mb" }));
 
+// Liveness: confirms that the API process is running.
 app.get("/health", (_req, res) => {
   res.status(200).json({
     success: true,
     service: "peoplecore-api",
-    status: "healthy"
+    status: "healthy",
   });
+});
+
+// Readiness: confirms that the API can reach PostgreSQL.
+app.get("/health/ready", async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+
+    res.status(200).json({
+      success: true,
+      service: "peoplecore-api",
+      database: "connected",
+      status: "ready",
+    });
+  } catch (error) {
+    console.error("Database readiness check failed:", error);
+
+    res.status(503).json({
+      success: false,
+      service: "peoplecore-api",
+      database: "disconnected",
+      status: "not_ready",
+    });
+  }
 });
 
 const port = Number(process.env.API_PORT || 4201);
 
 if (require.main === module) {
-  app.listen(port, "0.0.0.0", () => {
+  const server = app.listen(port, "0.0.0.0", () => {
     console.log(`PeopleCore API running on port ${port}`);
   });
+
+  let shuttingDown = false;
+
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    console.log(`${signal} received. Shutting down PeopleCore API...`);
+
+    server.close(async (error) => {
+      try {
+        await prisma.$disconnect();
+      } catch (disconnectError) {
+        console.error("Prisma disconnect failed:", disconnectError);
+        process.exitCode = 1;
+      }
+
+      if (error) {
+        console.error("HTTP server shutdown failed:", error);
+        process.exitCode = 1;
+      }
+
+      process.exit();
+    });
+  };
+
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
 }
 
 export default app;

@@ -1,20 +1,20 @@
-﻿{
-    "name":  "peoplecore",
-    "version":  "1.0.0",
-    "private":  true,
-    "workspaces":  [
-                       "apps/web",
-                       "apps/api"
-                   ],
-    "scripts":  {
-                    "dev":  "concurrently \"npm run dev --workspace @peoplecore/api\" \"npm run dev --workspace web\"",
-                    "dev:web":  "npm run dev --workspace web",
-                    "dev:api":  "npm run dev --workspace @peoplecore/api",
-                    "build":  "npm run build --workspace @peoplecore/api \u0026\u0026 npm run build --workspace web",
-                    "test":  "npm run test --workspace @peoplecore/api",
-                    "lint":  "npm run lint --workspace @peoplecore/api \u0026\u0026 npm run lint --workspace @peoplecore/web"
-                },
-    "devDependencies":  {
-                            "concurrently":  "^9.2.1"
-                        }
+{
+  "name": "peoplecore",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/api"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev --workspace @peoplecore/api\" \"npm run dev --workspace web\"",
+    "dev:web": "npm run dev --workspace web",
+    "dev:api": "npm run dev --workspace @peoplecore/api",
+    "build": "npm run build --workspace @peoplecore/api && npm run build --workspace web",
+    "test": "npm run test --workspace @peoplecore/api",
+    "lint": "npm run lint --workspace web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
 }
