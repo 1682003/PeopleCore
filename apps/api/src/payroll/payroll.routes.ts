@@ -393,7 +393,7 @@ router.post(
       const created = await prisma.$transaction(async tx => {
         await validateStructureItems(tx, organizationId, data.components);
 
-        return tx.salaryStructure.create({
+        const structure = await tx.salaryStructure.create({
           data: {
             organizationId,
             name: data.name,
@@ -401,22 +401,28 @@ router.post(
             version: data.version,
             description: data.description,
             currency: data.currency,
-            components: {
-              create: data.components.map(item => ({
-                component: {
-                  connect: {
-                    id_organizationId: {
-                      id: item.componentId,
-                      organizationId,
-                    },
-                  },
-                },
-                fixedAmount: item.fixedAmount === undefined
-                  ? null : new Prisma.Decimal(item.fixedAmount),
-                percentage: item.percentage === undefined
-                  ? null : new Prisma.Decimal(item.percentage),
-              })),
-            },
+          },
+          select: { id: true },
+        });
+
+        if (data.components.length > 0) {
+          await tx.salaryStructureComponent.createMany({
+            data: data.components.map(item => ({
+              organizationId,
+              structureId: structure.id,
+              componentId: item.componentId,
+              fixedAmount: item.fixedAmount === undefined
+                ? null : new Prisma.Decimal(item.fixedAmount),
+              percentage: item.percentage === undefined
+                ? null : new Prisma.Decimal(item.percentage),
+            })),
+          });
+        }
+
+        return tx.salaryStructure.findFirstOrThrow({
+          where: {
+            id: structure.id,
+            organizationId,
           },
           include: {
             components: { include: { component: true } },

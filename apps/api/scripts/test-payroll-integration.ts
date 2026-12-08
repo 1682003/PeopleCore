@@ -77,7 +77,7 @@ async function main() {
   const structureIds: string[] = [];
   const assignmentIds: string[] = [];
 
-  const code = `PAYQA${Date.now()}`;
+  const code = `PAYQA${crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()}`;
 
   const originalConfiguration =
     await prisma.payrollConfiguration.findUnique({
