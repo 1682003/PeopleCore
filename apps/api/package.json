@@ -15,7 +15,8 @@
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
     "test:auth": "node --import tsx --test src/auth/auth.crypto.test.ts",
-    "bootstrap:admin": "tsx src/scripts/bootstrap-admin.ts"
+    "bootstrap:admin": "tsx src/scripts/bootstrap-admin.ts",
+    "test:rbac": "node --import tsx --test src/authorization/permissions.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",
