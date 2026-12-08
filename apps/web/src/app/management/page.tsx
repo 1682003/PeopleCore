@@ -1,5 +1,7 @@
 "use client";
 
+
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4202";
@@ -76,12 +78,16 @@ export default function ManagementPage() {
   const [history, setHistory] = useState<string[]>([]);
 
   useEffect(() => {
-    const saved = sessionStorage.getItem("peoplecore_access_token");
+    const timer = window.setTimeout(() => {
+const saved = sessionStorage.getItem("peoplecore_access_token");
     const savedUser = sessionStorage.getItem("peoplecore_user");
     if (saved) setToken(saved);
     if (savedUser) {
       try { setUser(JSON.parse(savedUser)); } catch { setUser(null); }
     }
+    }, 0);
+
+    return () => window.clearTimeout(timer);
   }, []);
 
   const execute = useCallback(async (
@@ -234,7 +240,7 @@ export default function ManagementPage() {
               {name}
             </button>
           ))}
-          <a href="/" style={{display:"block",padding:12,color:"#245ec4",fontSize:13}}>← Main dashboard</a>
+          <Link href="/" style={{display:"block",padding:12,color:"#245ec4",fontSize:13}}>← Main dashboard</Link>
         </aside>
 
         <section className="pc-main">
