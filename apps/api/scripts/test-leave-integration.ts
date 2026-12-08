@@ -271,11 +271,22 @@ async function main() {
       }
     }
 
-    if (requestId) {
-      await prisma.leaveRequest.deleteMany({
-        where: { id: requestId },
-      });
-    }
+    if (requestId || balanceId) {
+  await prisma.leaveBalanceTransaction.deleteMany({
+    where: {
+      OR: [
+        ...(requestId ? [{ leaveRequestId: requestId }] : []),
+        ...(balanceId ? [{ balanceId }] : []),
+      ],
+    },
+  });
+}
+
+if (requestId) {
+  await prisma.leaveRequest.deleteMany({
+    where: { id: requestId },
+  });
+}
 
     if (balanceId) {
       await prisma.leaveBalance.deleteMany({

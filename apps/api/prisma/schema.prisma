@@ -108,23 +108,25 @@ model Organization {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users             User[]
-  employees         Employee[]
-  employments       Employment[]
-  departments       Department[]
-  teams             Team[]
-  jobTitles         JobTitle[]
-  locations         WorkLocation[]
-  onboardingRecords OnboardingRecord[]
-  onboardingTasks   OnboardingTask[]
-  employeeDocuments EmployeeDocument[]
-  attendanceRecords AttendanceRecord[]
-  attendanceEvents  AttendanceEvent[]
-  shiftTemplates    ShiftTemplate[]
-  shiftAssignments  ShiftAssignment[]
-  leaveTypes        LeaveType[]
-  leaveBalances     LeaveBalance[]
-  leaveRequests     LeaveRequest[]
+  users                    User[]
+  employees                Employee[]
+  employments              Employment[]
+  departments              Department[]
+  teams                    Team[]
+  jobTitles                JobTitle[]
+  locations                WorkLocation[]
+  onboardingRecords        OnboardingRecord[]
+  onboardingTasks          OnboardingTask[]
+  employeeDocuments        EmployeeDocument[]
+  attendanceRecords        AttendanceRecord[]
+  attendanceEvents         AttendanceEvent[]
+  shiftTemplates           ShiftTemplate[]
+  shiftAssignments         ShiftAssignment[]
+  leaveTypes               LeaveType[]
+  leaveBalances            LeaveBalance[]
+  leaveRequests            LeaveRequest[]
+  leaveBalanceTransactions LeaveBalanceTransaction[]
+  publicHolidays           PublicHoliday[]
 
   @@index([isActive])
 }
@@ -144,9 +146,11 @@ model User {
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
-  sessions          AuthSession[]
-  uploadedDocuments EmployeeDocument[] @relation("DocumentUploader")
-  verifiedDocuments EmployeeDocument[] @relation("DocumentVerifier")
+  sessions                 AuthSession[]
+  uploadedDocuments        EmployeeDocument[]        @relation("DocumentUploader")
+  verifiedDocuments        EmployeeDocument[]        @relation("DocumentVerifier")
+  reviewedLeaveRequests    LeaveRequest[]            @relation("LeaveRequestReviewer")
+  leaveBalanceTransactions LeaveBalanceTransaction[] @relation("LeaveBalanceTransactionActor")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   employee     Employee?    @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
@@ -180,23 +184,24 @@ model Employee {
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
-  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  user              User?
-  manager           Employee?          @relation("EmployeeManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  directReports     Employee[]         @relation("EmployeeManager")
-  department        Department?        @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  team              Team?              @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  jobTitle          JobTitle?          @relation(fields: [jobTitleId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  location          WorkLocation?      @relation(fields: [locationId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  employments       Employment[]
-  onboardingRecord  OnboardingRecord?
-  onboardingTasks   OnboardingTask[]
-  documents         EmployeeDocument[]
-  attendanceRecords AttendanceRecord[]
-  attendanceEvents  AttendanceEvent[]
-  shiftAssignments  ShiftAssignment[]
-  leaveBalances     LeaveBalance[]
-  leaveRequests     LeaveRequest[]
+  organization             Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user                     User?
+  manager                  Employee?                 @relation("EmployeeManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  directReports            Employee[]                @relation("EmployeeManager")
+  department               Department?               @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  team                     Team?                     @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  jobTitle                 JobTitle?                 @relation(fields: [jobTitleId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  location                 WorkLocation?             @relation(fields: [locationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employments              Employment[]
+  onboardingRecord         OnboardingRecord?
+  onboardingTasks          OnboardingTask[]
+  documents                EmployeeDocument[]
+  attendanceRecords        AttendanceRecord[]
+  attendanceEvents         AttendanceEvent[]
+  shiftAssignments         ShiftAssignment[]
+  leaveBalances            LeaveBalance[]
+  leaveRequests            LeaveRequest[]
+  leaveBalanceTransactions LeaveBalanceTransaction[]
 
   @@unique([organizationId, employeeNumber])
   @@unique([id, organizationId])
@@ -525,9 +530,10 @@ model LeaveType {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
-  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   balances     LeaveBalance[]
   requests     LeaveRequest[]
+  transactions LeaveBalanceTransaction[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, code])
@@ -551,6 +557,8 @@ model LeaveBalance {
   employee     Employee     @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
   leaveType    LeaveType    @relation(fields: [leaveTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
+  transactions LeaveBalanceTransaction[]
+
   @@unique([organizationId, employeeId, leaveTypeId, year])
   @@unique([id, organizationId])
   @@index([organizationId, year])
@@ -558,24 +566,85 @@ model LeaveBalance {
 }
 
 model LeaveRequest {
-  id             String             @id @default(uuid()) @db.Uuid
-  organizationId String             @db.Uuid
-  employeeId     String             @db.Uuid
-  leaveTypeId    String             @db.Uuid
-  startDate      DateTime           @db.Date
-  endDate        DateTime           @db.Date
-  workingDays    Int
-  reason         String
-  status         LeaveRequestStatus @default(PENDING)
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
+  id               String             @id @default(uuid()) @db.Uuid
+  organizationId   String             @db.Uuid
+  employeeId       String             @db.Uuid
+  leaveTypeId      String             @db.Uuid
+  startDate        DateTime           @db.Date
+  endDate          DateTime           @db.Date
+  workingDays      Int
+  reason           String
+  status           LeaveRequestStatus @default(PENDING)
+  reviewedByUserId String?            @db.Uuid
+  reviewedAt       DateTime?
+  decisionReason   String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   employee     Employee     @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
   leaveType    LeaveType    @relation(fields: [leaveTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
+  reviewer     User?                     @relation("LeaveRequestReviewer", fields: [reviewedByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  transactions LeaveBalanceTransaction[]
+
   @@unique([id, organizationId])
   @@index([organizationId, employeeId, status])
   @@index([organizationId, startDate, endDate])
   @@map("leave_requests")
+}
+
+model PublicHoliday {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  date           DateTime @db.Date
+  name           String
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, date])
+  @@unique([id, organizationId])
+  @@index([organizationId, date, isActive])
+  @@map("public_holidays")
+}
+
+enum LeaveBalanceTransactionType {
+  INITIALIZATION
+  REQUESTED
+  CANCELLED
+  APPROVED
+  REJECTED
+  ADJUSTMENT
+}
+
+model LeaveBalanceTransaction {
+  id               String                      @id @default(uuid()) @db.Uuid
+  organizationId   String                      @db.Uuid
+  employeeId       String                      @db.Uuid
+  leaveTypeId      String                      @db.Uuid
+  balanceId        String                      @db.Uuid
+  leaveRequestId   String?                     @db.Uuid
+  actorUserId      String?                     @db.Uuid
+  type             LeaveBalanceTransactionType
+  entitlementDelta Int                         @default(0)
+  usedDelta        Int                         @default(0)
+  pendingDelta     Int                         @default(0)
+  note             String?
+  createdAt        DateTime                    @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee      @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  leaveType    LeaveType     @relation(fields: [leaveTypeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  balance      LeaveBalance  @relation(fields: [balanceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  leaveRequest LeaveRequest? @relation(fields: [leaveRequestId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  actor        User?         @relation("LeaveBalanceTransactionActor", fields: [actorUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, employeeId, createdAt])
+  @@index([organizationId, balanceId, createdAt])
+  @@index([organizationId, leaveRequestId])
+  @@map("leave_balance_transactions")
 }

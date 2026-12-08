@@ -1,5 +1,10 @@
 import { Router, Request, Response, NextFunction } from "express";
-import { LeaveRequestStatus, Prisma, UserRole } from "@prisma/client";
+import {
+  LeaveRequestStatus,
+  LeaveBalanceTransactionType,
+  Prisma,
+  UserRole,
+} from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../auth/auth.middleware";
@@ -25,26 +30,115 @@ function error(res: Response, status: number, message: string) {
 function parseDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T00:00:00.000Z`);
-  if (date.toISOString().slice(0, 10) !== value) return null;
-  return date;
+  return date.toISOString().slice(0, 10) === value ? date : null;
 }
 
-function countWorkingDays(start: Date, end: Date): number {
+function isPrismaConflict(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError &&
+    (err.code === "P2002" || err.code === "P2034");
+}
+
+function mapTransactionError(err: unknown, res: Response): boolean {
+  if (err instanceof Error) {
+    const messages: Record<string, [number, string]> = {
+      EMPLOYEE_OR_LEAVE_TYPE_NOT_FOUND: [404, "Employee or active leave type not found."],
+      MAX_CONSECUTIVE_DAYS_EXCEEDED: [400, "The request exceeds the leave type's maximum consecutive days."],
+      LEAVE_BALANCE_NOT_INITIALIZED: [409, "Leave balance has not been initialized for this year."],
+      INSUFFICIENT_LEAVE_BALANCE: [409, "Insufficient available leave balance."],
+      OVERLAPPING_LEAVE_REQUEST: [409, "This request overlaps an existing pending or approved leave."],
+      REQUEST_NOT_FOUND: [404, "Leave request not found."],
+      REQUEST_NOT_PENDING: [409, "Only pending requests can be decided or cancelled."],
+      BALANCE_INCONSISTENCY: [409, "Leave balance requires administrative review."],
+      NOT_AUTHORIZED_TO_DECIDE: [403, "You are not authorized to decide this leave request."],
+      ACTOR_NOT_FOUND: [403, "Your account could not be verified."],
+    };
+
+    const mapped = messages[err.message];
+    if (mapped) {
+      error(res, mapped[0], mapped[1]);
+      return true;
+    }
+  }
+
+  if (isPrismaConflict(err)) {
+    error(res, 409, "A conflicting update was detected. Please retry.");
+    return true;
+  }
+
+  return false;
+}
+
+async function countWorkingDays(
+  start: Date,
+  end: Date,
+  organizationId: string,
+  tx: Prisma.TransactionClient
+): Promise<number> {
+  const holidays = await tx.publicHoliday.findMany({
+    where: {
+      organizationId,
+      isActive: true,
+      date: { gte: start, lte: end },
+    },
+    select: { date: true },
+  });
+
+  const holidayDates = new Set(
+    holidays.map((holiday) => holiday.date.toISOString().slice(0, 10))
+  );
+
   let count = 0;
   const current = new Date(start);
 
   while (current <= end) {
     const day = current.getUTCDay();
-    if (day !== 0 && day !== 6) count++;
+    const key = current.toISOString().slice(0, 10);
+
+    if (day !== 0 && day !== 6 && !holidayDates.has(key)) count++;
     current.setUTCDate(current.getUTCDate() + 1);
   }
 
   return count;
 }
 
-function isPrismaConflict(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientKnownRequestError &&
-    (err.code === "P2002" || err.code === "P2034");
+async function writeLedger(
+  tx: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    employeeId: string;
+    leaveTypeId: string;
+    balanceId: string;
+    leaveRequestId?: string;
+    actorUserId?: string;
+    type: LeaveBalanceTransactionType;
+    entitlementDelta?: number;
+    usedDelta?: number;
+    pendingDelta?: number;
+    note?: string;
+  }
+) {
+  return tx.leaveBalanceTransaction.create({
+    data: {
+      organizationId: input.organizationId,
+      employeeId: input.employeeId,
+      leaveTypeId: input.leaveTypeId,
+      balanceId: input.balanceId,
+      leaveRequestId: input.leaveRequestId,
+      actorUserId: input.actorUserId,
+      type: input.type,
+      entitlementDelta: input.entitlementDelta ?? 0,
+      usedDelta: input.usedDelta ?? 0,
+      pendingDelta: input.pendingDelta ?? 0,
+      note: input.note,
+    },
+  });
+}
+
+async function getActor(userId: string, organizationId: string) {
+  return prisma.user.findFirst({
+    where: { id: userId, organizationId },
+    select: { id: true, employeeId: true, role: true },
+  });
 }
 
 const createTypeSchema = z.object({
@@ -70,9 +164,26 @@ const createRequestSchema = z.object({
   reason: z.string().trim().min(5).max(1000),
 });
 
+const holidaySchema = z.object({
+  date: z.string(),
+  name: z.string().trim().min(2).max(150),
+  description: z.string().trim().max(500).optional(),
+});
+
+const decisionSchema = z.object({
+  reason: z.string().trim().max(1000).optional(),
+});
+
+const rejectionSchema = z.object({
+  reason: z.string().trim().min(5).max(1000),
+});
+
 router.use(requireAuth);
 
-// Create a leave type (HR/admin).
+// -----------------------------------------------------------------------------
+// LEAVE TYPES
+// -----------------------------------------------------------------------------
+
 router.post(
   "/types",
   requirePermission("leave:manage"),
@@ -83,18 +194,14 @@ router.post(
       return;
     }
 
-    const data = parsed.data;
-    const organizationId = req.auth!.organizationId;
-
     try {
       const type = await prisma.leaveType.create({
         data: {
-          organizationId,
-          ...data,
-          code: data.code.toUpperCase(),
+          organizationId: req.auth!.organizationId,
+          ...parsed.data,
+          code: parsed.data.code.toUpperCase(),
         },
       });
-
       res.status(201).json({ success: true, data: type });
     } catch (err) {
       if (isPrismaConflict(err)) {
@@ -106,24 +213,22 @@ router.post(
   })
 );
 
-// List active leave types.
 router.get(
   "/types",
   requirePermission("leave:read:self"),
   asyncHandler(async (req, res) => {
     const types = await prisma.leaveType.findMany({
-      where: {
-        organizationId: req.auth!.organizationId,
-        isActive: true,
-      },
+      where: { organizationId: req.auth!.organizationId, isActive: true },
       orderBy: { name: "asc" },
     });
-
     res.json({ success: true, data: types });
   })
 );
 
-// Initialize an employee's annual leave balance (HR/admin).
+// -----------------------------------------------------------------------------
+// LEAVE BALANCES AND INITIALIZATION LEDGER
+// -----------------------------------------------------------------------------
+
 router.post(
   "/balances",
   requirePermission("leave:manage"),
@@ -137,62 +242,64 @@ router.post(
     const data = parsed.data;
     const organizationId = req.auth!.organizationId;
 
-    const [employee, leaveType] = await Promise.all([
-      prisma.employee.findFirst({
-        where: {
-          id: data.employeeId,
-          organizationId,
-          employmentStatus: "ACTIVE",
-        },
-        select: { id: true },
-      }),
-      prisma.leaveType.findFirst({
-        where: {
-          id: data.leaveTypeId,
-          organizationId,
-          isActive: true,
-        },
-        select: { id: true },
-      }),
-    ]);
-
-    if (!employee || !leaveType) {
-      error(res, 404, "Employee or active leave type not found.");
-      return;
-    }
-
     try {
-      const balance = await prisma.leaveBalance.create({
-        data: {
+      const balance = await prisma.$transaction(async (tx) => {
+        const employee = await tx.employee.findFirst({
+          where: {
+            id: data.employeeId,
+            organizationId,
+            employmentStatus: "ACTIVE",
+          },
+          select: { id: true },
+        });
+
+        const leaveType = await tx.leaveType.findFirst({
+          where: { id: data.leaveTypeId, organizationId, isActive: true },
+          select: { id: true },
+        });
+
+        if (!employee || !leaveType) {
+          throw new Error("EMPLOYEE_OR_LEAVE_TYPE_NOT_FOUND");
+        }
+
+        const created = await tx.leaveBalance.create({
+          data: {
+            organizationId,
+            employeeId: data.employeeId,
+            leaveTypeId: data.leaveTypeId,
+            year: data.year,
+            entitlementDays: data.entitlementDays,
+          },
+        });
+
+        await writeLedger(tx, {
           organizationId,
           employeeId: data.employeeId,
           leaveTypeId: data.leaveTypeId,
-          year: data.year,
-          entitlementDays: data.entitlementDays,
-        },
-      });
+          balanceId: created.id,
+          actorUserId: req.auth!.userId,
+          type: LeaveBalanceTransactionType.INITIALIZATION,
+          entitlementDelta: data.entitlementDays,
+          note: `Initial balance for ${data.year}`,
+        });
+
+        return created;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
       res.status(201).json({ success: true, data: balance });
     } catch (err) {
-      if (isPrismaConflict(err)) {
-        error(res, 409, "A balance already exists for this employee, leave type and year.");
-        return;
-      }
+      if (mapTransactionError(err, res)) return;
       throw err;
     }
   })
 );
 
-// Current employee's balances.
 router.get(
   "/balances/me",
   requirePermission("leave:read:self"),
   asyncHandler(async (req, res) => {
     const user = await prisma.user.findFirst({
-      where: {
-        id: req.auth!.userId,
-        organizationId: req.auth!.organizationId,
-      },
+      where: { id: req.auth!.userId, organizationId: req.auth!.organizationId },
       select: { employeeId: true },
     });
 
@@ -206,11 +313,7 @@ router.get(
         organizationId: req.auth!.organizationId,
         employeeId: user.employeeId,
       },
-      include: {
-        leaveType: {
-          select: { name: true, code: true, isPaid: true },
-        },
-      },
+      include: { leaveType: { select: { name: true, code: true, isPaid: true } } },
       orderBy: [{ year: "desc" }, { leaveType: { name: "asc" } }],
     });
 
@@ -218,7 +321,6 @@ router.get(
   })
 );
 
-// A manager/HR can view an accessible employee's balances.
 router.get(
   "/balances/:employeeId",
   requirePermission("leave:read:team"),
@@ -229,19 +331,230 @@ router.get(
         organizationId: req.auth!.organizationId,
         employeeId: req.params.employeeId,
       },
-      include: {
-        leaveType: {
-          select: { name: true, code: true, isPaid: true },
-        },
-      },
+      include: { leaveType: { select: { name: true, code: true, isPaid: true } } },
       orderBy: [{ year: "desc" }, { leaveType: { name: "asc" } }],
     });
-
     res.json({ success: true, data: balances });
   })
 );
 
-// Submit a leave request for the authenticated employee.
+router.get(
+  "/ledger/me",
+  requirePermission("leave:read:self"),
+  asyncHandler(async (req, res) => {
+    const user = await prisma.user.findFirst({
+      where: { id: req.auth!.userId, organizationId: req.auth!.organizationId },
+      select: { employeeId: true },
+    });
+
+    if (!user?.employeeId) {
+      error(res, 404, "Your account is not linked to an employee record.");
+      return;
+    }
+
+    const transactions = await prisma.leaveBalanceTransaction.findMany({
+      where: {
+        organizationId: req.auth!.organizationId,
+        employeeId: user.employeeId,
+      },
+      orderBy: { createdAt: "desc" },
+      include: {
+        leaveType: { select: { name: true, code: true } },
+        leaveRequest: { select: { startDate: true, endDate: true, status: true } },
+      },
+    });
+
+    res.json({ success: true, data: transactions });
+  })
+);
+
+router.get(
+  "/ledger/:employeeId",
+  requirePermission("leave:read:team"),
+  requireEmployeeAccess("employeeId"),
+  asyncHandler(async (req, res) => {
+    const transactions = await prisma.leaveBalanceTransaction.findMany({
+      where: {
+        organizationId: req.auth!.organizationId,
+        employeeId: req.params.employeeId,
+      },
+      orderBy: { createdAt: "desc" },
+      include: {
+        leaveType: { select: { name: true, code: true } },
+        leaveRequest: { select: { startDate: true, endDate: true, status: true } },
+      },
+    });
+    res.json({ success: true, data: transactions });
+  })
+);
+
+// -----------------------------------------------------------------------------
+// PUBLIC HOLIDAYS
+// -----------------------------------------------------------------------------
+
+router.post(
+  "/holidays",
+  requirePermission("leave:manage"),
+  asyncHandler(async (req, res) => {
+    const parsed = holidaySchema.safeParse(req.body);
+    if (!parsed.success) {
+      error(res, 400, "Invalid public holiday details.");
+      return;
+    }
+
+    const date = parseDate(parsed.data.date);
+    if (!date) {
+      error(res, 400, "Invalid holiday date. Use YYYY-MM-DD.");
+      return;
+    }
+
+    try {
+      const holiday = await prisma.publicHoliday.create({
+        data: {
+          organizationId: req.auth!.organizationId,
+          date,
+          name: parsed.data.name,
+          description: parsed.data.description,
+        },
+      });
+      res.status(201).json({ success: true, data: holiday });
+    } catch (err) {
+      if (isPrismaConflict(err)) {
+        error(res, 409, "A holiday already exists on this date.");
+        return;
+      }
+      throw err;
+    }
+  })
+);
+
+router.get(
+  "/holidays",
+  requirePermission("leave:read:self"),
+  asyncHandler(async (req, res) => {
+    const yearValue = req.query.year;
+    let dateFilter: Prisma.DateTimeFilter | undefined;
+
+    if (yearValue !== undefined) {
+      const year = Number(yearValue);
+      if (!Number.isInteger(year) || year < 2000 || year > 2200) {
+        error(res, 400, "Invalid holiday year.");
+        return;
+      }
+      dateFilter = {
+        gte: new Date(Date.UTC(year, 0, 1)),
+        lt: new Date(Date.UTC(year + 1, 0, 1)),
+      };
+    }
+
+    const holidays = await prisma.publicHoliday.findMany({
+      where: {
+        organizationId: req.auth!.organizationId,
+        isActive: true,
+        ...(dateFilter ? { date: dateFilter } : {}),
+      },
+      orderBy: { date: "asc" },
+    });
+
+    res.json({ success: true, data: holidays });
+  })
+);
+
+router.patch(
+  "/holidays/:holidayId",
+  requirePermission("leave:manage"),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.holidayId).success) {
+      error(res, 400, "Invalid holiday ID.");
+      return;
+    }
+
+    const parsed = holidaySchema.partial().extend({
+      isActive: z.boolean().optional(),
+    }).safeParse(req.body);
+
+    if (!parsed.success || Object.keys(req.body ?? {}).length === 0) {
+      error(res, 400, "Invalid holiday update.");
+      return;
+    }
+
+    const data: Prisma.PublicHolidayUpdateManyMutationInput = {};
+
+    if (parsed.data.name !== undefined) data.name = parsed.data.name;
+    if (parsed.data.description !== undefined) data.description = parsed.data.description;
+    if (parsed.data.isActive !== undefined) data.isActive = parsed.data.isActive;
+
+    if (parsed.data.date !== undefined) {
+      const date = parseDate(parsed.data.date);
+      if (!date) {
+        error(res, 400, "Invalid holiday date. Use YYYY-MM-DD.");
+        return;
+      }
+      data.date = date;
+    }
+
+    try {
+      const result = await prisma.publicHoliday.updateMany({
+        where: {
+          id: req.params.holidayId,
+          organizationId: req.auth!.organizationId,
+        },
+        data,
+      });
+
+      if (result.count === 0) {
+        error(res, 404, "Public holiday not found.");
+        return;
+      }
+
+      const holiday = await prisma.publicHoliday.findFirst({
+        where: {
+          id: req.params.holidayId,
+          organizationId: req.auth!.organizationId,
+        },
+      });
+
+      res.json({ success: true, data: holiday });
+    } catch (err) {
+      if (isPrismaConflict(err)) {
+        error(res, 409, "A holiday already exists on this date.");
+        return;
+      }
+      throw err;
+    }
+  })
+);
+
+// -----------------------------------------------------------------------------
+router.patch(
+  "/holidays/:holidayId/deactivate",
+  requirePermission("leave:manage"),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.holidayId).success) {
+      error(res, 400, "Invalid holiday ID.");
+      return;
+    }
+
+    const result = await prisma.publicHoliday.updateMany({
+      where: {
+        id: req.params.holidayId,
+        organizationId: req.auth!.organizationId,
+        isActive: true,
+      },
+      data: { isActive: false },
+    });
+
+    if (result.count === 0) {
+      error(res, 404, "Active public holiday not found.");
+      return;
+    }
+
+    res.json({ success: true, message: "Public holiday deactivated." });
+  })
+);
+// LEAVE REQUEST SUBMISSION
+// -----------------------------------------------------------------------------
+
 router.post(
   "/requests",
   requirePermission("leave:request"),
@@ -260,24 +573,14 @@ router.post(
       return;
     }
 
-    // This batch supports one calendar year per request.
     if (startDate.getUTCFullYear() !== endDate.getUTCFullYear()) {
       error(res, 400, "A leave request cannot cross calendar years.");
       return;
     }
 
-    const workingDays = countWorkingDays(startDate, endDate);
-    if (workingDays <= 0) {
-      error(res, 400, "The selected dates contain no working days.");
-      return;
-    }
-
     const organizationId = req.auth!.organizationId;
     const user = await prisma.user.findFirst({
-      where: {
-        id: req.auth!.userId,
-        organizationId,
-      },
+      where: { id: req.auth!.userId, organizationId },
       select: { employeeId: true },
     });
 
@@ -291,21 +594,19 @@ router.post(
 
     try {
       const request = await prisma.$transaction(async (tx) => {
+        const workingDays = await countWorkingDays(
+          startDate, endDate, organizationId, tx
+        );
+
+        if (workingDays <= 0) throw new Error("NO_WORKING_DAYS");
+
         const employee = await tx.employee.findFirst({
-          where: {
-            id: employeeId,
-            organizationId,
-            employmentStatus: "ACTIVE",
-          },
+          where: { id: employeeId, organizationId, employmentStatus: "ACTIVE" },
           select: { id: true },
         });
 
         const leaveType = await tx.leaveType.findFirst({
-          where: {
-            id: parsed.data.leaveTypeId,
-            organizationId,
-            isActive: true,
-          },
+          where: { id: parsed.data.leaveTypeId, organizationId, isActive: true },
         });
 
         if (!employee || !leaveType) {
@@ -314,7 +615,6 @@ router.post(
 
         if (
           leaveType.maxConsecutiveDays !== null &&
-          leaveType.maxConsecutiveDays !== undefined &&
           workingDays > leaveType.maxConsecutiveDays
         ) {
           throw new Error("MAX_CONSECUTIVE_DAYS_EXCEEDED");
@@ -333,10 +633,10 @@ router.post(
 
         if (!balance) throw new Error("LEAVE_BALANCE_NOT_INITIALIZED");
 
-        const available =
-          balance.entitlementDays - balance.usedDays - balance.pendingDays;
-
-        if (available < workingDays) {
+        if (
+          balance.entitlementDays - balance.usedDays - balance.pendingDays <
+          workingDays
+        ) {
           throw new Error("INSUFFICIENT_LEAVE_BALANCE");
         }
 
@@ -344,9 +644,7 @@ router.post(
           where: {
             organizationId,
             employeeId,
-            status: {
-              in: [LeaveRequestStatus.PENDING, LeaveRequestStatus.APPROVED],
-            },
+            status: { in: [LeaveRequestStatus.PENDING, LeaveRequestStatus.APPROVED] },
             startDate: { lte: endDate },
             endDate: { gte: startDate },
           },
@@ -360,7 +658,7 @@ router.post(
           data: { pendingDays: { increment: workingDays } },
         });
 
-        return tx.leaveRequest.create({
+        const created = await tx.leaveRequest.create({
           data: {
             organizationId,
             employeeId,
@@ -371,47 +669,44 @@ router.post(
             reason: parsed.data.reason,
           },
         });
-      }, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      });
+
+        await writeLedger(tx, {
+          organizationId,
+          employeeId,
+          leaveTypeId: leaveType.id,
+          balanceId: balance.id,
+          leaveRequestId: created.id,
+          actorUserId: req.auth!.userId,
+          type: LeaveBalanceTransactionType.REQUESTED,
+          pendingDelta: workingDays,
+          note: "Leave request submitted.",
+        });
+
+        return created;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
       res.status(201).json({ success: true, data: request });
     } catch (err) {
-      if (err instanceof Error) {
-        const messages: Record<string, [number, string]> = {
-          EMPLOYEE_OR_LEAVE_TYPE_NOT_FOUND: [404, "Employee or active leave type not found."],
-          MAX_CONSECUTIVE_DAYS_EXCEEDED: [400, "The request exceeds the leave type's maximum consecutive days."],
-          LEAVE_BALANCE_NOT_INITIALIZED: [409, "Your leave balance has not been initialized for this year."],
-          INSUFFICIENT_LEAVE_BALANCE: [409, "Insufficient available leave balance."],
-          OVERLAPPING_LEAVE_REQUEST: [409, "This request overlaps an existing pending or approved leave."],
-        };
-
-        const mapped = messages[err.message];
-        if (mapped) {
-          error(res, mapped[0], mapped[1]);
-          return;
-        }
-      }
-
-      if (isPrismaConflict(err)) {
-        error(res, 409, "A conflicting leave request was detected. Please retry.");
+      if (err instanceof Error && err.message === "NO_WORKING_DAYS") {
+        error(res, 400, "The selected dates contain no working days after excluding weekends and holidays.");
         return;
       }
+      if (mapTransactionError(err, res)) return;
       throw err;
     }
   })
 );
 
-// Current employee's leave requests.
+// -----------------------------------------------------------------------------
+// REQUEST LISTING
+// -----------------------------------------------------------------------------
+
 router.get(
   "/requests/me",
   requirePermission("leave:read:self"),
   asyncHandler(async (req, res) => {
     const user = await prisma.user.findFirst({
-      where: {
-        id: req.auth!.userId,
-        organizationId: req.auth!.organizationId,
-      },
+      where: { id: req.auth!.userId, organizationId: req.auth!.organizationId },
       select: { employeeId: true },
     });
 
@@ -435,18 +730,11 @@ router.get(
   })
 );
 
-// HR sees organization requests; managers see their direct reports.
 router.get(
   "/requests",
   requirePermission("leave:read:team"),
   asyncHandler(async (req, res) => {
-    const actor = await prisma.user.findFirst({
-      where: {
-        id: req.auth!.userId,
-        organizationId: req.auth!.organizationId,
-      },
-      select: { employeeId: true, role: true },
-    });
+    const actor = await getActor(req.auth!.userId, req.auth!.organizationId);
 
     if (!actor) {
       error(res, 403, "User access could not be verified.");
@@ -485,7 +773,169 @@ router.get(
   })
 );
 
-// Cancel a pending request belonging to the authenticated employee.
+// -----------------------------------------------------------------------------
+// APPROVAL AND REJECTION
+// -----------------------------------------------------------------------------
+
+async function decideRequest(
+  req: Request,
+  res: Response,
+  decision: "APPROVED" | "REJECTED",
+  reason: string | undefined
+) {
+  const organizationId = req.auth!.organizationId;
+  const actorUserId = req.auth!.userId;
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const actor = await tx.user.findFirst({
+        where: { id: actorUserId, organizationId },
+        select: { id: true, employeeId: true, role: true },
+      });
+
+      if (!actor) throw new Error("ACTOR_NOT_FOUND");
+
+      const request = await tx.leaveRequest.findFirst({
+        where: {
+          id: req.params.requestId,
+          organizationId,
+        },
+      });
+
+      if (!request) throw new Error("REQUEST_NOT_FOUND");
+      if (request.status !== LeaveRequestStatus.PENDING) {
+        throw new Error("REQUEST_NOT_PENDING");
+      }
+
+      const organizationWide =
+        actor.role === UserRole.HR_OFFICER ||
+        actor.role === UserRole.ADMINISTRATOR;
+
+      if (!organizationWide) {
+        if (actor.role !== UserRole.MANAGER || !actor.employeeId) {
+          throw new Error("NOT_AUTHORIZED_TO_DECIDE");
+        }
+
+        const target = await tx.employee.findFirst({
+          where: {
+            id: request.employeeId,
+            organizationId,
+          },
+          select: { managerId: true },
+        });
+
+        if (!target || target.managerId !== actor.employeeId) {
+          throw new Error("NOT_AUTHORIZED_TO_DECIDE");
+        }
+      }
+
+      const balance = await tx.leaveBalance.findUnique({
+        where: {
+          organizationId_employeeId_leaveTypeId_year: {
+            organizationId,
+            employeeId: request.employeeId,
+            leaveTypeId: request.leaveTypeId,
+            year: request.startDate.getUTCFullYear(),
+          },
+        },
+      });
+
+      if (!balance || balance.pendingDays < request.workingDays) {
+        throw new Error("BALANCE_INCONSISTENCY");
+      }
+
+      if (decision === "APPROVED") {
+        await tx.leaveBalance.update({
+          where: { id: balance.id },
+          data: {
+            pendingDays: { decrement: request.workingDays },
+            usedDays: { increment: request.workingDays },
+          },
+        });
+      } else {
+        await tx.leaveBalance.update({
+          where: { id: balance.id },
+          data: { pendingDays: { decrement: request.workingDays } },
+        });
+      }
+
+      const updatedRequest = await tx.leaveRequest.update({
+        where: { id: request.id },
+        data: {
+          status: decision,
+          reviewedByUserId: actorUserId,
+          reviewedAt: new Date(),
+          decisionReason: reason,
+        },
+      });
+
+      await writeLedger(tx, {
+        organizationId,
+        employeeId: request.employeeId,
+        leaveTypeId: request.leaveTypeId,
+        balanceId: balance.id,
+        leaveRequestId: request.id,
+        actorUserId,
+        type: decision === "APPROVED"
+          ? LeaveBalanceTransactionType.APPROVED
+          : LeaveBalanceTransactionType.REJECTED,
+        usedDelta: decision === "APPROVED" ? request.workingDays : 0,
+        pendingDelta: -request.workingDays,
+        note: reason ?? `Leave request ${decision.toLowerCase()}.`,
+      });
+
+      return updatedRequest;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    if (mapTransactionError(err, res)) return;
+    throw err;
+  }
+}
+
+router.patch(
+  "/requests/:requestId/approve",
+  requirePermission("leave:approve"),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.requestId).success) {
+      error(res, 400, "Invalid request ID.");
+      return;
+    }
+
+    const parsed = decisionSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      error(res, 400, "Invalid approval details.");
+      return;
+    }
+
+    await decideRequest(req, res, "APPROVED", parsed.data.reason);
+  })
+);
+
+router.patch(
+  "/requests/:requestId/reject",
+  requirePermission("leave:approve"),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.requestId).success) {
+      error(res, 400, "Invalid request ID.");
+      return;
+    }
+
+    const parsed = rejectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      error(res, 400, "A rejection reason of at least five characters is required.");
+      return;
+    }
+
+    await decideRequest(req, res, "REJECTED", parsed.data.reason);
+  })
+);
+
+// -----------------------------------------------------------------------------
+// CANCELLATION
+// -----------------------------------------------------------------------------
+
 router.patch(
   "/requests/:requestId/cancel",
   requirePermission("leave:request"),
@@ -496,10 +946,7 @@ router.patch(
     }
 
     const user = await prisma.user.findFirst({
-      where: {
-        id: req.auth!.userId,
-        organizationId: req.auth!.organizationId,
-      },
+      where: { id: req.auth!.userId, organizationId: req.auth!.organizationId },
       select: { employeeId: true },
     });
 
@@ -543,32 +990,29 @@ router.patch(
           data: { pendingDays: { decrement: request.workingDays } },
         });
 
-        return tx.leaveRequest.update({
+        const updated = await tx.leaveRequest.update({
           where: { id: request.id },
           data: { status: LeaveRequestStatus.CANCELLED },
         });
-      }, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      });
+
+        await writeLedger(tx, {
+          organizationId: request.organizationId,
+          employeeId: request.employeeId,
+          leaveTypeId: request.leaveTypeId,
+          balanceId: balance.id,
+          leaveRequestId: request.id,
+          actorUserId: req.auth!.userId,
+          type: LeaveBalanceTransactionType.CANCELLED,
+          pendingDelta: -request.workingDays,
+          note: "Employee cancelled pending leave request.",
+        });
+
+        return updated;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
       res.json({ success: true, data: cancelled });
     } catch (err) {
-      if (err instanceof Error) {
-        const messages: Record<string, [number, string]> = {
-          REQUEST_NOT_FOUND: [404, "Leave request not found."],
-          REQUEST_NOT_PENDING: [409, "Only pending requests can be cancelled."],
-          BALANCE_INCONSISTENCY: [409, "Leave balance requires administrative review."],
-        };
-        const mapped = messages[err.message];
-        if (mapped) {
-          error(res, mapped[0], mapped[1]);
-          return;
-        }
-      }
-      if (isPrismaConflict(err)) {
-        error(res, 409, "A conflicting update was detected. Please retry.");
-        return;
-      }
+      if (mapTransactionError(err, res)) return;
       throw err;
     }
   })
