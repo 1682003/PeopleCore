@@ -49,8 +49,8 @@ const modules: Record<string, ModuleItem[]> = {
     { name: "Onboarding records", description: "Onboarding records accessible to your role", endpoint: "/onboarding" }
   ],
   Organization: [
-    { name: "Departments", description: "Organization departments", endpoint: "/organization/departments" },
-    { name: "Teams", description: "Organization teams", endpoint: "/organization/teams" }
+    { name: "Departments", description: "Organization departments", endpoint: "/departments" },
+    { name: "Teams", description: "Organization teams", endpoint: "/teams" }
   ],
   Audit: [
     { name: "Audit logs", description: "Organization-scoped audit history", endpoint: "/audit?page=1&limit=50" }
