@@ -8,6 +8,8 @@ import { prisma } from "./lib/prisma";
 import authRouter, { authErrorHandler } from "./auth/auth.routes";
 import employeesRouter from "./employees/employees.routes";
 import organizationRouter from "./organization/organization.routes";
+import onboardingRouter from "./onboarding/onboarding.routes";
+import documentsRouter from "./documents/documents.routes";
 
 const app = express();
 
@@ -53,6 +55,8 @@ app.get("/health/ready", async (_req, res) => {
 
 app.use("/auth", authRouter);
 app.use("/employees", employeesRouter);
+app.use("/onboarding", onboardingRouter);
+app.use("/documents", documentsRouter);
 app.use("/", organizationRouter);
 
 app.use(authErrorHandler);

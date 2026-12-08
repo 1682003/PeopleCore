@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 .next/
 dist/
 coverage/
@@ -12,3 +12,6 @@ venv/
 *.log
 .DS_Store
 Thumbs.db
+
+# Private employee documents
+storage/

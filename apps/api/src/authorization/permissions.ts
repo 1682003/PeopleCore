@@ -1,4 +1,4 @@
-import { UserRole } from "@prisma/client";
+﻿import { UserRole } from "@prisma/client";
 
 export const PERMISSIONS = [
   "employee:read:self",
@@ -13,6 +13,10 @@ export const PERMISSIONS = [
 
   "department:read",
   "department:manage",
+
+  "onboarding:manage",
+  "documents:manage",
+  "documents:verify",
 
   "attendance:read:self",
   "attendance:read:team",
@@ -69,6 +73,9 @@ const hrPermissions: Permission[] = [
   "organization:read",
   "department:read",
   "department:manage",
+  "onboarding:manage",
+  "documents:manage",
+  "documents:verify",
   "attendance:read:team",
   "attendance:manage",
   "leave:read:team",
@@ -101,10 +108,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   ADMINISTRATOR: administratorPermissions,
 };
 
-export function hasPermission(
-  role: UserRole,
-  permission: Permission
-): boolean {
+export function hasPermission(role: UserRole, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
 }
 

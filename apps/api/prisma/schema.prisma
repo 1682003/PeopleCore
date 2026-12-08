@@ -43,6 +43,37 @@ enum WorkMode {
   HYBRID
 }
 
+
+enum OnboardingStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum OnboardingTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  BLOCKED
+}
+
+enum EmployeeDocumentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum EmployeeDocumentCategory {
+  IDENTITY
+  ADDRESS
+  EDUCATION
+  EMPLOYMENT
+  TAX
+  BANK
+  CONTRACT
+  OTHER
+}
 model Organization {
   id          String       @id @default(uuid()) @db.Uuid
   name        String
@@ -61,6 +92,9 @@ model Organization {
   teams       Team[]
   jobTitles   JobTitle[]
   locations   WorkLocation[]
+  onboardingRecords OnboardingRecord[]
+  onboardingTasks OnboardingTask[]
+  employeeDocuments EmployeeDocument[]
 
   @@index([isActive])
 }
@@ -81,6 +115,8 @@ model User {
   updatedAt       DateTime     @updatedAt
 
   sessions        AuthSession[]
+  uploadedDocuments EmployeeDocument[] @relation("DocumentUploader")
+  verifiedDocuments EmployeeDocument[] @relation("DocumentVerifier")
 
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   employee        Employee?    @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
@@ -123,6 +159,9 @@ model Employee {
   jobTitle          JobTitle?        @relation(fields: [jobTitleId, organizationId], references: [id, organizationId], onDelete: Restrict)
   location          WorkLocation?    @relation(fields: [locationId, organizationId], references: [id, organizationId], onDelete: Restrict)
   employments       Employment[]
+  onboardingRecord OnboardingRecord?
+  onboardingTasks OnboardingTask[]
+  documents EmployeeDocument[]
 
   @@unique([organizationId, employeeNumber])
   @@unique([id, organizationId])
@@ -248,4 +287,79 @@ model AuthSession {
   @@index([userId, organizationId])
   @@index([organizationId, expiresAt])
   @@index([revokedAt])
+}
+
+model OnboardingRecord {
+  id              String            @id @default(uuid()) @db.Uuid
+  organizationId  String            @db.Uuid
+  employeeId      String            @db.Uuid
+  status          OnboardingStatus  @default(NOT_STARTED)
+  startDate       DateTime?         @db.Date
+  targetDate      DateTime?         @db.Date
+  completedAt     DateTime?
+  notes           String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee        Employee          @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  tasks           OnboardingTask[]
+
+  @@unique([employeeId, organizationId])
+  @@unique([id, organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, targetDate])
+}
+
+model OnboardingTask {
+  id                  String                @id @default(uuid()) @db.Uuid
+  organizationId      String                @db.Uuid
+  onboardingRecordId  String                @db.Uuid
+  employeeId          String                @db.Uuid
+  title               String
+  description         String?
+  status              OnboardingTaskStatus  @default(PENDING)
+  dueDate             DateTime?             @db.Date
+  completedAt         DateTime?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  onboardingRecord    OnboardingRecord      @relation(fields: [onboardingRecordId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee            Employee              @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, employeeId, status])
+  @@index([organizationId, dueDate])
+}
+
+model EmployeeDocument {
+  id                String                    @id @default(uuid()) @db.Uuid
+  organizationId    String                    @db.Uuid
+  employeeId        String                    @db.Uuid
+  uploadedByUserId  String                    @db.Uuid
+  verifiedByUserId  String?                   @db.Uuid
+  category          EmployeeDocumentCategory
+  name              String
+  originalFileName  String
+  storageProvider   String                    @default("PRIVATE")
+  storageKey        String
+  mimeType          String
+  sizeBytes         BigInt
+  checksumSha256    String?
+  status            EmployeeDocumentStatus    @default(PENDING)
+  verificationNote  String?
+  verifiedAt        DateTime?
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  organization      Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee          Employee                  @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  uploadedBy        User                      @relation("DocumentUploader", fields: [uploadedByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  verifiedBy        User?                     @relation("DocumentVerifier", fields: [verifiedByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, storageKey])
+  @@index([organizationId, employeeId, status])
+  @@index([organizationId, category])
 }
