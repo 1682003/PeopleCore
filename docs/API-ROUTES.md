@@ -1,6 +1,6 @@
 # PeopleCore API Route Reference
 
-Generated: 2026-12-08T18:45:49.239Z
+Generated automatically from Express router declarations.
 
 > Automatically extracted from Express router declarations.
 > This document is a route inventory, not a complete OpenAPI contract.

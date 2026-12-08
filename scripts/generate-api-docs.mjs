@@ -73,7 +73,7 @@ for (const route of routes) {
 const lines = [
   "# PeopleCore API Route Reference",
   "",
-  `Generated: ${new Date().toISOString()}`,
+  "Generated automatically from Express router declarations.",
   "",
   "> Automatically extracted from Express router declarations.",
   "> This document is a route inventory, not a complete OpenAPI contract.",
