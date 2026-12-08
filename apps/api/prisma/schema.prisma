@@ -43,7 +43,6 @@ enum WorkMode {
   HYBRID
 }
 
-
 enum AttendanceStatus {
   PRESENT
   ABSENT
@@ -51,6 +50,7 @@ enum AttendanceStatus {
   LATE
   ON_LEAVE
 }
+
 enum AttendanceEventType {
   CLOCK_IN
   CLOCK_OUT
@@ -89,54 +89,57 @@ enum EmployeeDocumentCategory {
   CONTRACT
   OTHER
 }
-model Organization {
-  id          String       @id @default(uuid()) @db.Uuid
-  name        String
-  slug        String       @unique
-  legalName   String?
-  timezone    String       @default("Asia/Kolkata")
-  currency    String       @default("INR")
-  isActive    Boolean      @default(true)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
 
-  users       User[]
-  employees   Employee[]
-  employments Employment[]
-  departments Department[]
-  teams       Team[]
-  jobTitles   JobTitle[]
-  locations   WorkLocation[]
+model Organization {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String   @unique
+  legalName String?
+  timezone  String   @default("Asia/Kolkata")
+  currency  String   @default("INR")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users             User[]
+  employees         Employee[]
+  employments       Employment[]
+  departments       Department[]
+  teams             Team[]
+  jobTitles         JobTitle[]
+  locations         WorkLocation[]
   onboardingRecords OnboardingRecord[]
-  onboardingTasks OnboardingTask[]
+  onboardingTasks   OnboardingTask[]
   employeeDocuments EmployeeDocument[]
   attendanceRecords AttendanceRecord[]
+  attendanceEvents  AttendanceEvent[]
+  shiftTemplates    ShiftTemplate[]
+  shiftAssignments  ShiftAssignment[]
 
   @@index([isActive])
-  attendanceEvents AttendanceEvent[]
 }
 
 model User {
-  id              String       @id @default(uuid()) @db.Uuid
-  organizationId  String       @db.Uuid
-  employeeId      String?      @db.Uuid
+  id              String     @id @default(uuid()) @db.Uuid
+  organizationId  String     @db.Uuid
+  employeeId      String?    @db.Uuid
   email           String
   passwordHash    String?
   firstName       String
   lastName        String
-  role            UserRole     @default(EMPLOYEE)
-  status          UserStatus   @default(INVITED)
+  role            UserRole   @default(EMPLOYEE)
+  status          UserStatus @default(INVITED)
   emailVerifiedAt DateTime?
   lastLoginAt     DateTime?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
-  sessions        AuthSession[]
+  sessions          AuthSession[]
   uploadedDocuments EmployeeDocument[] @relation("DocumentUploader")
   verifiedDocuments EmployeeDocument[] @relation("DocumentVerifier")
 
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employee        Employee?    @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee?    @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([organizationId, email])
   @@unique([employeeId, organizationId])
@@ -146,40 +149,42 @@ model User {
 }
 
 model Employee {
-  id                String           @id @default(uuid()) @db.Uuid
-  organizationId    String           @db.Uuid
-  employeeNumber    String
-  firstName         String
-  middleName        String?
-  lastName          String
-  personalEmail     String?
-  workEmail         String?
-  phone             String?
-  dateOfBirth       DateTime?        @db.Date
-  dateOfJoining     DateTime         @db.Date
-  employmentStatus  EmploymentStatus @default(ACTIVE)
-  managerId         String?          @db.Uuid
-  departmentId      String?          @db.Uuid
-  teamId            String?          @db.Uuid
-  jobTitleId        String?          @db.Uuid
-  locationId        String?          @db.Uuid
-  workMode          WorkMode         @default(ONSITE)
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
+  id               String           @id @default(uuid()) @db.Uuid
+  organizationId   String           @db.Uuid
+  employeeNumber   String
+  firstName        String
+  middleName       String?
+  lastName         String
+  personalEmail    String?
+  workEmail        String?
+  phone            String?
+  dateOfBirth      DateTime?        @db.Date
+  dateOfJoining    DateTime         @db.Date
+  employmentStatus EmploymentStatus @default(ACTIVE)
+  managerId        String?          @db.Uuid
+  departmentId     String?          @db.Uuid
+  teamId           String?          @db.Uuid
+  jobTitleId       String?          @db.Uuid
+  locationId       String?          @db.Uuid
+  workMode         WorkMode         @default(ONSITE)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
-  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   user              User?
-  manager           Employee?        @relation("EmployeeManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  directReports     Employee[]       @relation("EmployeeManager")
-  department        Department?      @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  team              Team?            @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  jobTitle          JobTitle?        @relation(fields: [jobTitleId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  location          WorkLocation?    @relation(fields: [locationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  manager           Employee?          @relation("EmployeeManager", fields: [managerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  directReports     Employee[]         @relation("EmployeeManager")
+  department        Department?        @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  team              Team?              @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  jobTitle          JobTitle?          @relation(fields: [jobTitleId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  location          WorkLocation?      @relation(fields: [locationId, organizationId], references: [id, organizationId], onDelete: Restrict)
   employments       Employment[]
-  onboardingRecord OnboardingRecord?
-  onboardingTasks OnboardingTask[]
-  documents EmployeeDocument[]
+  onboardingRecord  OnboardingRecord?
+  onboardingTasks   OnboardingTask[]
+  documents         EmployeeDocument[]
   attendanceRecords AttendanceRecord[]
+  attendanceEvents  AttendanceEvent[]
+  shiftAssignments  ShiftAssignment[]
 
   @@unique([organizationId, employeeNumber])
   @@unique([id, organizationId])
@@ -187,22 +192,21 @@ model Employee {
   @@index([organizationId, departmentId])
   @@index([managerId, organizationId])
   @@index([workEmail])
-  attendanceEvents AttendanceEvent[]
 }
 
 model Department {
-  id              String       @id @default(uuid()) @db.Uuid
-  organizationId  String       @db.Uuid
-  name            String
-  code            String
-  description     String?
-  isActive        Boolean      @default(true)
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  name           String
+  code           String
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employees       Employee[]
-  teams           Team[]
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees    Employee[]
+  teams        Team[]
 
   @@unique([organizationId, name])
   @@unique([organizationId, code])
@@ -211,18 +215,18 @@ model Department {
 }
 
 model Team {
-  id              String       @id @default(uuid()) @db.Uuid
-  organizationId  String       @db.Uuid
-  departmentId    String?      @db.Uuid
-  name            String
-  description     String?
-  isActive        Boolean      @default(true)
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  departmentId   String?  @db.Uuid
+  name           String
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  department      Department?  @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  employees       Employee[]
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  department   Department?  @relation(fields: [departmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employees    Employee[]
 
   @@unique([organizationId, name])
   @@unique([id, organizationId])
@@ -230,16 +234,16 @@ model Team {
 }
 
 model JobTitle {
-  id              String       @id @default(uuid()) @db.Uuid
-  organizationId  String       @db.Uuid
-  title           String
-  description     String?
-  isActive        Boolean      @default(true)
-  createdAt       DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  title          String
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employees       Employee[]
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees    Employee[]
 
   @@unique([organizationId, title])
   @@unique([id, organizationId])
@@ -247,22 +251,22 @@ model JobTitle {
 }
 
 model WorkLocation {
-  id              String       @id @default(uuid()) @db.Uuid
-  organizationId  String       @db.Uuid
-  name            String
-  addressLine1    String?
-  addressLine2    String?
-  city            String?
-  state           String?
-  country         String       @default("India")
-  postalCode      String?
-  timezone        String       @default("Asia/Kolkata")
-  isActive        Boolean      @default(true)
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  name           String
+  addressLine1   String?
+  addressLine2   String?
+  city           String?
+  state          String?
+  country        String   @default("India")
+  postalCode     String?
+  timezone       String   @default("Asia/Kolkata")
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employees       Employee[]
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees    Employee[]
 
   @@unique([organizationId, name])
   @@unique([id, organizationId])
@@ -270,59 +274,58 @@ model WorkLocation {
 }
 
 model Employment {
-  id                String         @id @default(uuid()) @db.Uuid
-  organizationId    String         @db.Uuid
-  employeeId        String         @db.Uuid
-  employmentType    EmploymentType
-  startDate         DateTime       @db.Date
-  endDate           DateTime?      @db.Date
-  probationEndDate  DateTime?      @db.Date
-  noticePeriodDays  Int            @default(30)
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
+  id               String         @id @default(uuid()) @db.Uuid
+  organizationId   String         @db.Uuid
+  employeeId       String         @db.Uuid
+  employmentType   EmploymentType
+  startDate        DateTime       @db.Date
+  endDate          DateTime?      @db.Date
+  probationEndDate DateTime?      @db.Date
+  noticePeriodDays Int            @default(30)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
-  organization      Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employee          Employee       @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee     @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@index([organizationId, employeeId, startDate])
 }
 
-
 model AttendanceRecord {
-  id              String           @id @default(uuid()) @db.Uuid
-  organizationId  String           @db.Uuid
-  employeeId      String           @db.Uuid
-  workDate        DateTime         @db.Date
-  clockInAt       DateTime?
-  clockOutAt      DateTime?
-  status          AttendanceStatus @default(PRESENT)
-  totalBreakMins  Int              @default(0)
-  notes           String?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  employeeId     String           @db.Uuid
+  workDate       DateTime         @db.Date
+  clockInAt      DateTime?
+  clockOutAt     DateTime?
+  status         AttendanceStatus @default(PRESENT)
+  totalBreakMins Int              @default(0)
+  notes          String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
-  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employee        Employee         @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  breaks          AttendanceBreak[]
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee          @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  breaks       AttendanceBreak[]
+  events       AttendanceEvent[]
 
   @@unique([organizationId, employeeId, workDate])
   @@unique([id, organizationId])
   @@index([organizationId, workDate, status])
   @@index([employeeId, workDate])
-  events AttendanceEvent[]
 }
 
 model AttendanceBreak {
-  id                String           @id @default(uuid()) @db.Uuid
-  organizationId    String           @db.Uuid
-  attendanceId      String           @db.Uuid
-  startedAt         DateTime
-  endedAt           DateTime?
-  durationMinutes   Int?
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @db.Uuid
+  attendanceId    String    @db.Uuid
+  startedAt       DateTime
+  endedAt         DateTime?
+  durationMinutes Int?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  attendance        AttendanceRecord @relation(fields: [attendanceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  attendance AttendanceRecord @relation(fields: [attendanceId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([id, organizationId])
   @@index([organizationId, attendanceId])
@@ -341,7 +344,7 @@ model AuthSession {
   userAgent      String?
   createdAt      DateTime  @default(now())
 
-  user           User      @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  user User @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([id, organizationId])
   @@index([userId, organizationId])
@@ -350,20 +353,20 @@ model AuthSession {
 }
 
 model OnboardingRecord {
-  id              String            @id @default(uuid()) @db.Uuid
-  organizationId  String            @db.Uuid
-  employeeId      String            @db.Uuid
-  status          OnboardingStatus  @default(NOT_STARTED)
-  startDate       DateTime?         @db.Date
-  targetDate      DateTime?         @db.Date
-  completedAt     DateTime?
-  notes           String?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  employeeId     String           @db.Uuid
+  status         OnboardingStatus @default(NOT_STARTED)
+  startDate      DateTime?        @db.Date
+  targetDate     DateTime?        @db.Date
+  completedAt    DateTime?
+  notes          String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
-  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employee        Employee          @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  tasks           OnboardingTask[]
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee         @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  tasks        OnboardingTask[]
 
   @@unique([employeeId, organizationId])
   @@unique([id, organizationId])
@@ -372,21 +375,21 @@ model OnboardingRecord {
 }
 
 model OnboardingTask {
-  id                  String                @id @default(uuid()) @db.Uuid
-  organizationId      String                @db.Uuid
-  onboardingRecordId  String                @db.Uuid
-  employeeId          String                @db.Uuid
-  title               String
-  description         String?
-  status              OnboardingTaskStatus  @default(PENDING)
-  dueDate             DateTime?             @db.Date
-  completedAt         DateTime?
-  createdAt           DateTime              @default(now())
-  updatedAt           DateTime              @updatedAt
+  id                 String               @id @default(uuid()) @db.Uuid
+  organizationId     String               @db.Uuid
+  onboardingRecordId String               @db.Uuid
+  employeeId         String               @db.Uuid
+  title              String
+  description        String?
+  status             OnboardingTaskStatus @default(PENDING)
+  dueDate            DateTime?            @db.Date
+  completedAt        DateTime?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
 
-  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  onboardingRecord    OnboardingRecord      @relation(fields: [onboardingRecordId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  employee            Employee              @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  onboardingRecord OnboardingRecord @relation(fields: [onboardingRecordId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee         Employee         @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([id, organizationId])
   @@index([organizationId, employeeId, status])
@@ -394,29 +397,29 @@ model OnboardingTask {
 }
 
 model EmployeeDocument {
-  id                String                    @id @default(uuid()) @db.Uuid
-  organizationId    String                    @db.Uuid
-  employeeId        String                    @db.Uuid
-  uploadedByUserId  String                    @db.Uuid
-  verifiedByUserId  String?                   @db.Uuid
-  category          EmployeeDocumentCategory
-  name              String
-  originalFileName  String
-  storageProvider   String                    @default("PRIVATE")
-  storageKey        String
-  mimeType          String
-  sizeBytes         BigInt
-  checksumSha256    String?
-  status            EmployeeDocumentStatus    @default(PENDING)
-  verificationNote  String?
-  verifiedAt        DateTime?
-  createdAt         DateTime                  @default(now())
-  updatedAt         DateTime                  @updatedAt
+  id               String                   @id @default(uuid()) @db.Uuid
+  organizationId   String                   @db.Uuid
+  employeeId       String                   @db.Uuid
+  uploadedByUserId String                   @db.Uuid
+  verifiedByUserId String?                  @db.Uuid
+  category         EmployeeDocumentCategory
+  name             String
+  originalFileName String
+  storageProvider  String                   @default("PRIVATE")
+  storageKey       String
+  mimeType         String
+  sizeBytes        BigInt
+  checksumSha256   String?
+  status           EmployeeDocumentStatus   @default(PENDING)
+  verificationNote String?
+  verifiedAt       DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
 
-  organization      Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employee          Employee                  @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  uploadedBy        User                      @relation("DocumentUploader", fields: [uploadedByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  verifiedBy        User?                     @relation("DocumentVerifier", fields: [verifiedByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee     @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  uploadedBy   User         @relation("DocumentUploader", fields: [uploadedByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  verifiedBy   User?        @relation("DocumentVerifier", fields: [verifiedByUserId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([id, organizationId])
   @@unique([organizationId, storageKey])
@@ -425,21 +428,74 @@ model EmployeeDocument {
 }
 
 model AttendanceEvent {
-  id             String             @id @default(uuid()) @db.Uuid
-  organizationId String             @db.Uuid
-  attendanceId   String             @db.Uuid
-  employeeId     String             @db.Uuid
-  actorUserId    String?            @db.Uuid
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  attendanceId   String              @db.Uuid
+  employeeId     String              @db.Uuid
+  actorUserId    String?             @db.Uuid
   eventType      AttendanceEventType
-  occurredAt     DateTime           @default(now())
+  occurredAt     DateTime            @default(now())
   metadata       Json?
-  createdAt      DateTime           @default(now())
+  createdAt      DateTime            @default(now())
 
-  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  attendance     AttendanceRecord   @relation(fields: [attendanceId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  employee       Employee           @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  attendance   AttendanceRecord @relation(fields: [attendanceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  employee     Employee         @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   @@unique([id, organizationId])
   @@index([organizationId, attendanceId, occurredAt])
   @@index([organizationId, employeeId, occurredAt])
+}
+
+enum ShiftAssignmentStatus {
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+model ShiftTemplate {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @db.Uuid
+  name               String
+  code               String
+  description        String?
+  startMinute        Int
+  endMinute          Int
+  timeZone           String   @default("Asia/Kolkata")
+  gracePeriodMinutes Int      @default(0)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignments  ShiftAssignment[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("shift_templates")
+}
+
+model ShiftAssignment {
+  id               String                @id @default(uuid()) @db.Uuid
+  organizationId   String                @db.Uuid
+  employeeId       String                @db.Uuid
+  shiftTemplateId  String                @db.Uuid
+  effectiveFrom    DateTime              @db.Date
+  effectiveTo      DateTime?             @db.Date
+  status           ShiftAssignmentStatus @default(ACTIVE)
+  assignedByUserId String?               @db.Uuid
+  notes            String?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee      Employee      @relation(fields: [employeeId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  shiftTemplate ShiftTemplate @relation(fields: [shiftTemplateId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, employeeId, status])
+  @@index([organizationId, effectiveFrom, effectiveTo])
+  @@index([organizationId, shiftTemplateId])
+  @@map("shift_assignments")
 }

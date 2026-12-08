@@ -23,6 +23,12 @@ export const PERMISSIONS = [
   "attendance:read:team",
   "attendance:manage",
 
+  "shift:manage",
+
+  "shift:read:organization",
+
+  "shift:read:self",
+
   "leave:request",
   "leave:read:self",
   "leave:read:team",
@@ -49,6 +55,7 @@ const employeePermissions: Permission[] = [
   "employee:read:self",
   "attendance:read:self",
   "attendance:write:self",
+  "shift:read:self",
   "leave:request",
   "leave:read:self",
   "payroll:read:self",
@@ -80,6 +87,8 @@ const hrPermissions: Permission[] = [
   "documents:verify",
   "attendance:read:team",
   "attendance:manage",
+  "shift:read:organization",
+  "shift:manage",
   "leave:read:team",
   "leave:approve",
   "leave:manage",
