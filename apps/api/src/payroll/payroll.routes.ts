@@ -1342,51 +1342,91 @@ router.post(
           periodEnd,
         },
       },
+      include: {
+        _count: {
+          select: { records: true },
+        },
+      },
     });
-
-    if (duplicatePeriod) {
-      error(res, 409, "A payroll run already exists for this period.");
-      return;
-    }
 
     let run;
 
-    try {
-      run = await prisma.payrollRun.create({
-        data: {
-          organizationId,
-          createdByUserId: userId,
-          periodStart,
-          periodEnd,
-          idempotencyKey,
-          status: "PROCESSING",
-        },
-      });
-    } catch (err) {
-      if (isConflict(err)) {
-        const repeated = await prisma.payrollRun.findUnique({
-          where: {
-            organizationId_idempotencyKey: {
-              organizationId,
-              idempotencyKey,
-            },
-          },
-        });
-
-        if (repeated) {
-          res.status(202).json({
-            success: true,
-            message: "Payroll run is already being processed or was processed.",
-            data: repeated,
-          });
-          return;
-        }
-
-        error(res, 409, "A conflicting payroll run already exists.");
+    if (duplicatePeriod) {
+      if (
+        duplicatePeriod.status !== "FAILED" ||
+        duplicatePeriod._count.records !== 0
+      ) {
+        error(res, 409, "A payroll run already exists for this period.");
         return;
       }
 
-      throw err;
+      const retryResult = await prisma.payrollRun.updateMany({
+        where: {
+          id: duplicatePeriod.id,
+          status: "FAILED",
+        },
+        data: {
+          status: "PROCESSING",
+          idempotencyKey,
+          failureMessage: null,
+          processedAt: null,
+          employeeCount: 0,
+          totalGross: new Prisma.Decimal(0),
+          totalDeductions: new Prisma.Decimal(0),
+          totalNet: new Prisma.Decimal(0),
+        },
+      });
+
+      if (retryResult.count !== 1) {
+        error(res, 409, "Payroll retry is already in progress.");
+        return;
+      }
+
+      run = await prisma.payrollRun.findUnique({
+        where: { id: duplicatePeriod.id },
+      });
+
+      if (!run) {
+        throw new Error("Unable to retrieve payroll run for retry.");
+      }
+    } else {
+      try {
+        run = await prisma.payrollRun.create({
+          data: {
+            organizationId,
+            createdByUserId: userId,
+            periodStart,
+            periodEnd,
+            idempotencyKey,
+            status: "PROCESSING",
+          },
+        });
+      } catch (err) {
+        if (isConflict(err)) {
+          const repeated = await prisma.payrollRun.findUnique({
+            where: {
+              organizationId_idempotencyKey: {
+                organizationId,
+                idempotencyKey,
+              },
+            },
+          });
+
+          if (repeated) {
+            res.status(202).json({
+              success: true,
+              message: "Payroll run is already being processed or was processed.",
+              data: repeated,
+            });
+            return;
+          }
+
+          error(res, 409, "A conflicting payroll run already exists.");
+          return;
+        }
+
+        throw err;
+      }
     }
 
     try {
@@ -1394,6 +1434,17 @@ router.post(
         where: {
           organizationId,
           employmentStatus: "ACTIVE",
+          salaryAssignments: {
+            some: {
+              organizationId,
+              status: SalaryAssignmentStatus.ACTIVE,
+              effectiveFrom: { lte: periodEnd },
+              OR: [
+                { effectiveTo: null },
+                { effectiveTo: { gte: periodEnd } },
+              ],
+            },
+          },
         },
         select: {
           id: true,
