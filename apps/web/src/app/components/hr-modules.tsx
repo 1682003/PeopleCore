@@ -192,11 +192,9 @@ export default function HrModules({ section, token }: Props) {
   const [search, setSearch] = useState("");
 
   const [leaveTypeId, setLeaveTypeId] = useState("");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [startDate] = useState("");
+  const [endDate] = useState("");
   const [reason, setReason] = useState("");
-  const [periodStart, setPeriodStart] = useState("");
-  const [periodEnd, setPeriodEnd] = useState("");
 
   const request = useCallback(async (
     path: string,

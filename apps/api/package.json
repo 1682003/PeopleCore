@@ -8,7 +8,7 @@
         "build": "tsc",
         "start": "node dist/server.js",
         "lint": "eslint src",
-        "test": "jest --runInBand",
+        "test": "node --import tsx --test src/auth/auth.crypto.test.ts src/authorization/permissions.test.ts",
         "db:deploy": "prisma migrate deploy",
         "db:validate": "prisma validate",
         "db:migrate": "prisma migrate dev",
@@ -19,7 +19,8 @@
         "test:rbac": "node --import tsx --test src/authorization/permissions.test.ts",
         "test:leave": "node --import tsx scripts/test-leave-integration.ts",
         "test:leave:approval": "node --import tsx scripts/test-leave-approval-integration.ts",
-        "test:payroll": "node --import tsx scripts/test-payroll-integration.ts"
+        "test:payroll": "node --import tsx scripts/test-payroll-integration.ts",
+        "typecheck": "tsc --noEmit"
     },
     "dependencies": {
         "@prisma/client": "^6.19.0",

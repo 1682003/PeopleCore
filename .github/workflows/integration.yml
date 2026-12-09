@@ -1,0 +1,112 @@
+﻿name: PeopleCore Integration Tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: peoplecore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d peoplecore_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: npm ci --include=optional
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/payroll/requirements.txt
+          pip install -r services/analytics/requirements.txt
+          pip install pytest httpx
+
+      - name: Generate Prisma client
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/peoplecore_test
+        run: npx prisma generate
+
+      - name: Validate Prisma schema
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/peoplecore_test
+        run: npx prisma validate
+
+      - name: Apply migrations
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/peoplecore_test
+        run: npx prisma migrate deploy
+
+      - name: API typecheck
+        working-directory: apps/api
+        run: npx tsc --noEmit
+
+      - name: API build
+        working-directory: apps/api
+        run: npm run build
+
+      - name: API unit tests
+        working-directory: apps/api
+        run: npm test
+
+      - name: Payroll Python tests
+        run: pytest services/payroll/test_main.py -q
+
+      - name: Analytics Python tests
+        run: pytest services/analytics/test_main.py -q
+
+      - name: Frontend lint
+        working-directory: apps/web
+        run: npm run lint
+
+      - name: Frontend typecheck
+        working-directory: apps/web
+        run: npx tsc --noEmit
+
+      - name: Frontend production build
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4202
+        run: npm run build
